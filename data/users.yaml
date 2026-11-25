@@ -1,0 +1,49 @@
+# SSO 대신 쓰는 mock 사용자. 토큰 = Authorization: Bearer <token>
+# 실제로는 여기가 SSO/JWT 검증 + 조직 권한 조회 자리다.
+#
+# 역할마다 세 가지를 통제한다.
+#   kbs       : 검색을 허용할 지식베이스 (RAG 제품에 권한 필터가 없어도 여기서 막힌다)
+#   tools     : 호출을 허용할 도구
+#   workflows : 실행을 허용할 워크플로우
+roles:
+  viewer:
+    kbs: [kb_public]
+    tools: [search_documents, now]
+    workflows: [rag_qa]
+  member:
+    kbs: [kb_public, kb_ops]
+    tools: [search_documents, now, calculator]
+    workflows: [rag_qa, summarize]
+  analyst:
+    kbs: [kb_public, kb_ops, kb_hr]
+    tools: [search_documents, now, calculator, http_call]
+    workflows: [rag_qa, summarize, agent_qa, doc_report]
+  admin:
+    kbs: ["*"]
+    tools: ["*"]
+    workflows: ["*"]
+
+users:
+  - id: U1001
+    name: 김열람
+    dept: 고객지원팀
+    role: viewer
+    token: viewer-token
+  - id: U2001
+    name: 이실무
+    dept: 운영팀
+    role: member
+    token: member-token
+  - id: U3001
+    name: 박분석
+    dept: 기획팀
+    role: analyst
+    token: analyst-token
+  - id: U9001
+    name: 최관리
+    dept: 정보시스템부
+    role: admin
+    token: admin-token
+
+# "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
+all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted]

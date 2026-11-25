@@ -1,0 +1,26 @@
+name: summarize
+description: 긴 글이나 검색 결과를 요약한다. text 를 주면 그대로, 없으면 검색해서 요약
+inputs: [question, text]
+
+steps:
+  - id: search
+    type: retrieve
+    when: "${inputs.text} =="
+    query: ${inputs.question}
+    top_k: 8
+
+  - id: source
+    type: transform
+    op: string
+    value: "${inputs.text}${search.text}"
+
+  - id: digest
+    type: llm
+    prompt: summarize
+    purpose: summarize
+    fallback_from: search
+    vars:
+      question: ${inputs.question}
+      documents: ${source.text}
+
+output: ${digest.text}

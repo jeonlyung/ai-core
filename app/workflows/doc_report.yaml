@@ -1,0 +1,30 @@
+name: doc_report
+description: 검토 보고서 초안. 검색과 현재시각 조회를 동시에 돌린 뒤 정해진 목차로 작성
+inputs: [question]
+
+steps:
+  # 서로 기다릴 이유가 없는 호출은 묶어서 동시에 보낸다.
+  - id: gather
+    type: parallel
+    steps:
+      - id: search
+        type: retrieve
+        query: ${inputs.question}
+        top_k: 8
+      - id: today
+        type: tool
+        tool: now
+        args: {}
+
+  - id: draft
+    type: llm
+    prompt: report
+    purpose: answer
+    fallback_from: search
+    temperature: 0.3
+    vars:
+      question: ${inputs.question}
+      documents: ${search.text}
+      tool_output: "작성일 ${today.data.date}"
+
+output: ${draft.text}

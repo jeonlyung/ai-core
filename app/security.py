@@ -1,0 +1,156 @@
+"""사용자 확인 · 권한(지식베이스/도구/워크플로우) · 개인정보 비식별화.
+
+RAG 제품에 권한 필터가 없다는 전제를 기본값으로 둔다. 그래서
+  · 검색 전  : 사용자가 볼 수 있는 지식베이스만 골라 제품에 지정해 호출(pre-filter)
+  · 검색 후  : 돌아온 조각의 소속을 한 번 더 확인(post-filter)
+개인정보도 두 겹이다.
+  · 모델에 넣기 전 : 토큰으로 치환 (프롬프트·외부 제품·로그 오염 방지)
+  · 사용자에게 주기 전 : 토큰과 새로 샌 값을 모두 별표로
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import yaml
+
+from .config import settings
+
+
+@dataclass
+class User:
+    id: str
+    name: str
+    dept: str
+    role: str
+    kbs: list[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
+    workflows: list[str] = field(default_factory=list)
+
+    def may_use_tool(self, name: str) -> bool:
+        return "*" in self.tools or name in self.tools
+
+    def may_run(self, workflow: str) -> bool:
+        return "*" in self.workflows or workflow in self.workflows
+
+
+class AuthError(Exception):
+    pass
+
+
+class PermissionError_(Exception):
+    pass
+
+
+@lru_cache
+def _user_table() -> dict[str, User]:
+    raw = yaml.safe_load(settings.users_file.read_text(encoding="utf-8"))
+    roles, all_kbs = raw["roles"], raw.get("all_kbs", [])
+    table: dict[str, User] = {}
+    for u in raw["users"]:
+        r = roles[u["role"]]
+        kbs = list(all_kbs) if "*" in r["kbs"] else list(r["kbs"])
+        table[u["token"]] = User(
+            id=u["id"], name=u["name"], dept=u["dept"], role=u["role"],
+            kbs=kbs, tools=list(r["tools"]), workflows=list(r["workflows"]),
+        )
+    return table
+
+
+def authenticate(authorization: str | None) -> User:
+    if not authorization:
+        raise AuthError("Authorization 헤더가 없습니다")
+    token = authorization.removeprefix("Bearer ").strip()
+    user = _user_table().get(token)
+    if user is None:
+        raise AuthError("알 수 없는 토큰입니다")
+    return user
+
+
+def allowed_kbs(user: User) -> list[str]:
+    return list(user.kbs)
+
+
+# --------------------------------------------------------------------------
+# 개인정보 비식별화 / 마스킹
+# --------------------------------------------------------------------------
+
+# 순서가 중요하다. 좁은 패턴을 먼저 두지 않으면 넓은 계좌번호 패턴이
+# 휴대폰·사업자번호까지 먹어 버린다 (010-1234-5678 → ACCOUNT 로 오인).
+PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("RRN", re.compile(r"\b\d{6}\s*[-–]\s*[1-4]\d{6}\b")),  # 주민등록번호
+    ("CARD", re.compile(r"\b(?:\d{4}[- ]){3}\d{4}\b")),
+    ("PHONE", re.compile(r"\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b")),
+    ("BIZNO", re.compile(r"\b\d{3}-\d{2}-\d{5}\b")),
+    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]{2,}\b")),
+    ("ACCOUNT", re.compile(r"\b\d{2,6}-\d{2,6}-\d{2,8}\b")),  # 가장 넓어서 맨 뒤
+]
+
+_TOKEN_RE = re.compile(r"\[\[PII:(?P<kind>[A-Z]+):(?P<n>\d+)\]\]")
+
+_MASK_SHAPE = {
+    "RRN": "******-*******",
+    "CARD": "****-****-****-****",
+    "ACCOUNT": "***-***-******",
+    "BIZNO": "***-**-*****",
+    "PHONE": "010-****-****",
+    "EMAIL": "****@****",
+}
+
+
+@dataclass
+class Deidentified:
+    text: str
+    kinds: list[str]
+    mapping: dict[str, str]  # 토큰 -> 원문. 서버 메모리 안에서만 산다
+
+
+def deidentify(text: str) -> Deidentified:
+    if not settings.masking_enabled:
+        return Deidentified(text, [], {})
+    mapping: dict[str, str] = {}
+    kinds: list[str] = []
+    counter: dict[str, int] = {}
+
+    def repl(kind: str):
+        def _inner(m: re.Match[str]) -> str:
+            counter[kind] = counter.get(kind, 0) + 1
+            tok = f"[[PII:{kind}:{counter[kind]}]]"
+            mapping[tok] = m.group(0)
+            if kind not in kinds:
+                kinds.append(kind)
+            return tok
+
+        return _inner
+
+    out = text
+    for kind, pat in PII_PATTERNS:
+        out = pat.sub(repl(kind), out)
+    return Deidentified(out, kinds, mapping)
+
+
+def mask_output(text: str) -> tuple[str, list[str]]:
+    if not settings.masking_enabled:
+        return text, []
+    kinds: list[str] = []
+
+    def tok_repl(m: re.Match[str]) -> str:
+        kind = m.group("kind")
+        if kind not in kinds:
+            kinds.append(kind)
+        return _MASK_SHAPE.get(kind, "****")
+
+    out = _TOKEN_RE.sub(tok_repl, text)
+    for kind, pat in PII_PATTERNS:
+        if pat.search(out):
+            if kind not in kinds:
+                kinds.append(kind)
+            out = pat.sub(_MASK_SHAPE.get(kind, "****"), out)
+    return out, kinds
+
+
+def enforce_kb(chunks: list, user_kbs: list[str]) -> tuple[list, int]:
+    kept = [c for c in chunks if c.kb in user_kbs]
+    return kept, len(chunks) - len(kept)

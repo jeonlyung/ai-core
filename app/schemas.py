@@ -1,0 +1,69 @@
+"""API 입출력 모델. 업무 도메인 용어는 쓰지 않는다."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class Citation(BaseModel):
+    doc_id: str
+    title: str
+    section: str
+    kb: str
+    score: float
+    snippet: str
+
+
+class StepTrace(BaseModel):
+    """워크플로우 스텝 1개의 실행 기록. 운영 화면과 장애 분석의 단위."""
+
+    id: str
+    type: str
+    status: str = "ok"  # ok | skipped | error
+    detail: str = ""
+    ms: float = 0.0
+
+
+class Usage(BaseModel):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    llm_calls: int = 0
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=8000)
+    session_id: str = "default"
+    workflow: str | None = None  # 비우면 기본 워크플로우
+    variables: dict[str, Any] = Field(default_factory=dict)  # 호출 측이 넘기는 추가 입력
+
+
+class RunRequest(BaseModel):
+    """워크플로우 직접 실행용. inputs 키는 워크플로우 정의의 inputs 와 맞춘다."""
+
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    session_id: str = "default"
+
+
+class ChatResponse(BaseModel):
+    request_id: str
+    session_id: str
+    workflow: str
+    answer: str
+    citations: list[Citation] = []
+    steps: list[StepTrace] = []
+    outputs: dict[str, Any] = {}  # 스텝별 결과 원본
+    masked: list[str] = []
+    degraded: bool = False  # LLM 장애로 폴백 응답인지
+    usage: Usage = Usage()
+    latency_ms: float = 0.0
+    model: str = ""
+    prompt_versions: list[str] = []
+
+
+class FeedbackRequest(BaseModel):
+    request_id: str
+    score: int = Field(ge=-1, le=1)
+    comment: str = ""

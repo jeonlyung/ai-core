@@ -1,0 +1,23 @@
+name: agent_qa
+description: 도구를 모델이 골라 쓰는 흐름. 검색만으로 안 되는 질문(계산·외부 조회)용
+inputs: [question]
+
+steps:
+  # 모델이 도구를 고르고 실행하는 루프. 호출 횟수 상한으로 폭주를 막는다.
+  - id: act
+    type: agent
+    goal: ${inputs.question}
+    tools: [search_documents, calculator, now, http_call]
+    max_steps: 4
+
+  - id: answer
+    type: llm
+    prompt: answer
+    purpose: answer
+    use_history: true
+    vars:
+      question: ${inputs.question}
+      documents: "(도구 결과 참조)"
+      tool_output: ${act.text}
+
+output: ${answer.text}

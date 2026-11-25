@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Core 콘솔</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#fff; --line:#e3e6ea; --ink:#1b1f24; --dim:#667085;
+    --accent:#2f5fd0; --warn:#b54708; --ok:#027a48; --code:#f2f4f7;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#14171c; --panel:#1b1f26; --line:#2b313a; --ink:#e7eaee; --dim:#98a2b3;
+           --accent:#7aa2f7; --warn:#f0a868; --ok:#6ece9a; --code:#232932; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif}
+  header{padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);
+    display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  h1{font-size:15px;margin:0;font-weight:650}
+  .sub{color:var(--dim);font-size:12px}
+  select,input,button,textarea{font:inherit;color:inherit;background:var(--panel);
+    border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+  button{cursor:pointer}
+  button.primary{background:var(--accent);color:#fff;border-color:transparent}
+  nav{display:flex;gap:6px;padding:10px 20px 0}
+  nav button{border-radius:7px 7px 0 0;border-bottom:none;opacity:.55}
+  nav button.on{opacity:1;font-weight:600}
+  main{padding:16px 20px 40px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .col{flex:1 1 360px;min-width:320px}
+  .muted{color:var(--dim)}
+  .tag{display:inline-block;padding:1px 7px;border-radius:99px;border:1px solid var(--line);
+    font-size:11px;color:var(--dim);margin:0 4px 4px 0}
+  pre{background:var(--code);padding:10px;border-radius:8px;overflow:auto;font-size:12px;margin:6px 0;
+    white-space:pre-wrap;word-break:break-word}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600}
+  .answer{white-space:pre-wrap;min-height:110px}
+  .cite{border-left:3px solid var(--accent);padding:4px 10px;margin:6px 0;background:var(--code);
+    border-radius:0 6px 6px 0}
+  .step{font-size:12px;border-bottom:1px dashed var(--line);padding:4px 0;display:flex;gap:8px}
+  .step b{min-width:92px}
+  .warn{color:var(--warn)} .ok{color:var(--ok)}
+  .scroll{max-height:440px;overflow:auto}
+  .chips button{font-size:12px;padding:4px 9px;border-radius:99px;margin:0 4px 6px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Core 콘솔</h1>
+  <span class="sub">게이트웨이 · 워크플로우 · LLM 운영</span>
+  <span style="flex:1"></span>
+  <label class="sub">사용자</label>
+  <select id="who">
+    <option value="viewer-token">김열람 (viewer)</option>
+    <option value="member-token">이실무 (member)</option>
+    <option value="analyst-token">박분석 (analyst)</option>
+    <option value="admin-token" selected>최관리 (admin)</option>
+  </select>
+  <span id="health" class="sub"></span>
+</header>
+
+<nav>
+  <button data-tab="chat" class="on">질의</button>
+  <button data-tab="logs">사용 이력</button>
+  <button data-tab="prompts">프롬프트</button>
+  <button data-tab="flows">워크플로우</button>
+  <button data-tab="kb">지식베이스</button>
+</nav>
+
+<main>
+  <section id="tab-chat">
+    <div class="row">
+      <div class="col panel">
+        <div class="chips" id="samples"></div>
+        <textarea id="q" rows="3" style="width:100%" placeholder="예) 비밀번호 규칙이 어떻게 되나요"></textarea>
+        <div class="row" style="margin-top:8px;align-items:center">
+          <select id="wf" style="flex:1 1 180px"></select>
+          <label class="sub"><input type="checkbox" id="stream" checked> 스트리밍</label>
+          <button class="primary" id="send">질의</button>
+          <button id="clear">대화 비우기</button>
+        </div>
+        <div style="margin-top:12px">
+          <div class="muted" style="font-size:12px">답변</div>
+          <div class="answer panel" id="answer"></div>
+          <div id="meta" class="sub" style="margin-top:6px"></div>
+          <div id="fb" style="margin-top:6px"></div>
+        </div>
+      </div>
+      <div class="col panel">
+        <div class="muted" style="font-size:12px">워크플로우 진행</div>
+        <div id="trace"></div>
+        <div class="muted" style="font-size:12px;margin-top:12px">근거 문서</div>
+        <div id="cites"></div>
+        <details style="margin-top:10px"><summary class="muted">스텝 출력(원본)</summary>
+          <pre id="outputs" class="scroll"></pre></details>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-logs" hidden>
+    <div class="panel">
+      <div class="row" style="align-items:center">
+        <button id="reload-logs">새로고침</button>
+        <span id="stats" class="sub"></span>
+      </div>
+      <div class="scroll" style="margin-top:10px"><table id="logs"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-prompts" hidden>
+    <div class="row">
+      <div class="col panel"><div id="plist"></div></div>
+      <div class="col panel"><pre id="pbody" class="scroll">프롬프트를 고르세요</pre></div>
+    </div>
+  </section>
+
+  <section id="tab-flows" hidden>
+    <div class="row">
+      <div class="col panel"><div id="flist"></div></div>
+      <div class="col panel"><pre id="fbody" class="scroll">워크플로우를 고르세요</pre></div>
+    </div>
+  </section>
+
+  <section id="tab-kb" hidden>
+    <div class="panel">
+      <button id="reload-all">문서 재색인 + 설정 다시 읽기</button>
+      <span class="sub">data/docs 에 문서를 넣고 누르면 바로 반영됩니다</span>
+      <div id="kblist" style="margin-top:10px"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const H = () => ({'Content-Type':'application/json','Authorization':'Bearer '+$('#who').value});
+let lastRequestId = null;
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');
+  ['chat','logs','prompts','flows','kb'].forEach(t=>$('#tab-'+t).hidden = (t!==b.dataset.tab));
+  ({logs:loadLogs, prompts:loadPrompts, flows:loadFlows, kb:loadKb}[b.dataset.tab]||(()=>{}))();
+});
+
+const SAMPLES = [
+  '비밀번호 규칙이 어떻게 되나요?',
+  '보안 사고가 나면 몇 분 안에 신고해야 하나요?',
+  '생성형 AI에 넣으면 안 되는 정보는?',
+  '개인정보 유출 시 통지 기한은?',
+  '연차 휴가는 며칠인가요? (권한별 차이 확인)',
+  '장애 등급 기준을 요약해줘',
+  '모의 침투 점검 주기는? (대외비 문서 접근 시험)',
+  '정보보안 지침 검토 보고서 초안 써줘'
+];
+$('#samples').innerHTML = SAMPLES.map(s=>
+  `<button onclick="document.querySelector('#q').value=this.textContent">${s}</button>`).join('');
+
+async function loadMyWorkflows(){
+  const r = await fetch('/v1/workflows',{headers:H()});
+  if(!r.ok) return;
+  const ws = await r.json();
+  $('#wf').innerHTML = ws.map(w=>`<option value="${w.name}">${w.name} — ${w.description}</option>`).join('');
+}
+$('#who').onchange = loadMyWorkflows;
+
+function renderTrace(steps){
+  $('#trace').innerHTML = steps.map(s=>{
+    const cls = s.status==='error'?'warn':(s.status==='skipped'?'muted':'');
+    return `<div class="step"><b>${s.id}</b><span>
+      <span class="tag">${s.type}</span><span class="${cls}">${s.status}</span>
+      ${s.ms?`<span class="muted"> · ${s.ms.toFixed(0)}ms</span>`:''}<br>
+      <span class="muted">${(s.detail||'').replace(/</g,'&lt;')}</span></span></div>`;
+  }).join('');
+}
+function renderCites(cs){
+  $('#cites').innerHTML = cs.length ? cs.map(c=>
+    `<div class="cite"><b>[${c.doc_id} ${c.section}]</b> ${c.title}
+     <span class="tag">${c.kb}</span><span class="tag">${c.score}</span>
+     <div class="muted">${c.snippet.replace(/</g,'&lt;')}</div></div>`).join('')
+    : '<div class="muted">없음</div>';
+}
+function renderMeta(r){
+  lastRequestId = r.request_id;
+  const u = r.usage||{};
+  $('#meta').innerHTML =
+    `<span class="tag">${r.workflow}</span>
+     ${(r.prompt_versions||[]).map(p=>`<span class="tag">${p}</span>`).join('')}
+     <span class="tag">${r.model||'-'}</span><span class="tag">${r.latency_ms}ms</span>
+     <span class="tag">${u.total_tokens||0}tok / ${u.llm_calls||0}call</span>
+     ${r.masked?.length?`<span class="tag warn">마스킹 ${r.masked.join(',')}</span>`:''}
+     ${r.degraded?'<span class="tag warn">LLM 폴백</span>':''}`;
+  $('#fb').innerHTML = `<span class="sub">응답 품질</span>
+     <button onclick="sendFb(1)">👍</button><button onclick="sendFb(-1)">👎</button>`;
+  if(r.outputs) $('#outputs').textContent = JSON.stringify(r.outputs,null,2);
+}
+async function sendFb(score){
+  await fetch('/v1/feedback',{method:'POST',headers:H(),
+    body:JSON.stringify({request_id:lastRequestId,score,comment:''})});
+  $('#fb').innerHTML = '<span class="ok sub">평가 저장됨</span>';
+}
+
+$('#send').onclick = async () => {
+  const question = $('#q').value.trim(); if(!question) return;
+  const body = {question, session_id:'console', workflow:$('#wf').value};
+  $('#answer').textContent=''; $('#trace').innerHTML=''; $('#cites').innerHTML='';
+  $('#outputs').textContent=''; $('#meta').textContent='처리 중…';
+  if(!$('#stream').checked){
+    const r = await fetch('/v1/chat',{method:'POST',headers:H(),body:JSON.stringify(body)});
+    if(!r.ok){ $('#meta').innerHTML='<span class="warn">오류 '+r.status+' '+(await r.text())+'</span>'; return; }
+    const j = await r.json();
+    $('#answer').textContent=j.answer; renderTrace(j.steps); renderCites(j.citations); renderMeta(j);
+    return;
+  }
+  const r = await fetch('/v1/chat/stream',{method:'POST',headers:H(),body:JSON.stringify(body)});
+  if(!r.ok){ $('#meta').innerHTML='<span class="warn">오류 '+r.status+'</span>'; return; }
+  const reader = r.body.getReader(), dec = new TextDecoder(); let buf='', steps=[];
+  while(true){
+    const {value,done} = await reader.read(); if(done) break;
+    buf += dec.decode(value,{stream:true});
+    const parts = buf.split('\n\n'); buf = parts.pop();
+    for(const p of parts){
+      const line = p.replace(/^data: ?/,''); if(line==='[DONE]') continue;
+      let e; try{ e = JSON.parse(line); }catch{ continue; }
+      if(e.type==='step'){ steps.push(e.step); renderTrace(steps); }
+      else if(e.type==='citations') renderCites(e.citations);
+      else if(e.type==='token') $('#answer').textContent += e.text;
+      else if(e.type==='final'){ $('#answer').textContent = e.response.answer; renderMeta(e.response); }
+    }
+  }
+};
+$('#clear').onclick = async () => {
+  await fetch('/v1/sessions/console/memory',{method:'DELETE',headers:H()});
+  $('#answer').textContent=''; $('#meta').textContent='대화 메모리를 비웠습니다';
+};
+
+async function guard(r, el){
+  if(r.ok) return true;
+  el.innerHTML = `<span class="warn">관리자 토큰으로 바꿔 주세요 (${r.status})</span>`;
+  return false;
+}
+async function loadLogs(){
+  const r = await fetch('/admin/api/logs?limit=50',{headers:H()});
+  if(!await guard(r,$('#logs'))) return;
+  const rows = await r.json();
+  $('#logs').innerHTML = '<tr><th>시각</th><th>사용자</th><th>워크플로우</th><th>질문</th><th>출처</th><th>마스킹</th><th>tok</th><th>ms</th></tr>'
+    + rows.map(x=>`<tr><td>${(x.ts||'').slice(5,19).replace('T',' ')}</td>
+      <td>${x.user_id}<br><span class="muted">${x.user_role}</span></td>
+      <td>${x.workflow}${x.degraded?'<br><span class="warn">폴백</span>':''}</td>
+      <td>${(x.question||'').slice(0,60).replace(/</g,'&lt;')}</td>
+      <td>${[...new Set((x.citations||[]).map(c=>c.doc_id))].join(', ')||'-'}</td>
+      <td>${(x.masked||[]).join(',')||'-'}</td>
+      <td>${(x.prompt_tokens||0)+(x.completion_tokens||0)}</td>
+      <td>${Math.round(x.latency_ms)}</td></tr>`).join('');
+  const s = await (await fetch('/admin/api/stats',{headers:H()})).json();
+  $('#stats').textContent = `총 ${s.total}건 · 평균 ${Math.round(s.avg_ms)}ms · 폴백 ${s.degraded}건 · `
+    + s.by_workflow.map(i=>`${i.workflow} ${i.c}`).join(' / ');
+}
+async function loadPrompts(){
+  const r = await fetch('/admin/api/prompts',{headers:H()});
+  if(!await guard(r,$('#plist'))) return;
+  const ps = await r.json();
+  $('#plist').innerHTML = ps.map(p=>`<div style="margin-bottom:12px"><b>${p.name}</b>
+    <span class="muted">${p.description||''}</span><br>
+    ${p.versions.map(v=>`<button onclick="showPrompt('${p.name}','${v}')"
+      ${v===p.active?'class="primary"':''}>${v}${v===p.active?' ✓':''}</button>`).join(' ')}
+    ${p.versions.filter(v=>v!==p.active).map(v=>
+      `<button onclick="setActive('${p.name}','${v}')">${v} 적용</button>`).join(' ')}</div>`).join('');
+}
+async function showPrompt(name,v){
+  const j = await (await fetch(`/admin/api/prompts/${name}/${v}`,{headers:H()})).json();
+  $('#pbody').textContent = `# system\n${j.system}\n# user\n${j.user}`;
+}
+async function setActive(name,v){
+  await fetch(`/admin/api/prompts/${name}/active?version=${v}`,{method:'POST',headers:H()});
+  loadPrompts();
+}
+async function loadFlows(){
+  const r = await fetch('/admin/api/workflows',{headers:H()});
+  if(!await guard(r,$('#flist'))) return;
+  const ws = await r.json();
+  $('#flist').innerHTML = ws.map(w=>`<div style="margin-bottom:10px">
+    <button onclick="showFlow('${w.name}')"><b>${w.name}</b></button>
+    <div class="muted" style="font-size:12px">${w.description}</div>
+    <div>${w.steps.map(s=>`<span class="tag">${s.id}:${s.type}</span>`).join('')}</div></div>`).join('');
+}
+async function showFlow(name){
+  $('#fbody').textContent = await (await fetch(`/admin/api/workflows/${name}/source`,{headers:H()})).text();
+}
+async function loadKb(){
+  const r = await fetch('/admin/api/kb',{headers:H()});
+  if(!await guard(r,$('#kblist'))) return;
+  const kb = await r.json();
+  $('#kblist').innerHTML = Object.entries(kb).map(([k,v])=>
+    `<div><b>${k}</b> <span class="muted">${v} 청크</span></div>`).join('')
+    || '<span class="muted">외부 RAG 제품 모드에서는 비어 있습니다</span>';
+}
+$('#reload-all').onclick = async () => {
+  const j = await (await fetch('/admin/api/reload',{method:'POST',headers:H()})).json();
+  alert(`재색인 ${j.chunks} 청크 · 워크플로우 ${j.workflows}개`); loadKb();
+};
+$('#reload-logs').onclick = loadLogs;
+
+(async()=>{
+  loadMyWorkflows();
+  try{
+    const j = await (await fetch('/readyz')).json();
+    $('#health').innerHTML = `<span class="tag ${j.llm.ok?'ok':'warn'}">LLM ${j.llm.mode}${j.llm.breaker_open?' · 차단중':''}</span>
+      <span class="tag">RAG ${j.rag.mode} · ${j.rag.chunks??'-'}청크</span>`;
+  }catch{}
+})();
+</script>
+</body>
+</html>

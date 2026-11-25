@@ -1,0 +1,35 @@
+name: rag_qa
+description: 기본 질의응답 - 유형 분류 후 문서를 검색해 근거와 함께 답한다
+inputs: [question]
+
+steps:
+  # 1) 질문 유형 판단. 룰로 먼저 걸러 모델 호출을 줄인다.
+  - id: route
+    type: classify
+    input: ${inputs.question}
+    labels: [qa, summarize, chitchat]
+    rules:
+      summarize: ["요약", "간추", "정리해"]
+      chitchat: ["안녕", "고마워", "잘 지내"]
+    default: qa
+
+  # 2) 잡담이 아니면 검색한다. 허용 지식베이스는 게이트웨이가 정해 둔 것만 쓴다.
+  - id: search
+    type: retrieve
+    when: "${route.label} != chitchat"
+    query: ${inputs.question}
+    top_k: 6
+
+  # 3) 근거를 붙여 답을 만든다. 모델이 죽으면 search 결과로 폴백한다.
+  - id: answer
+    type: llm
+    prompt: answer
+    purpose: answer
+    use_history: true
+    fallback_from: search
+    vars:
+      question: ${inputs.question}
+      documents: ${search.text}
+      tool_output: "(없음)"
+
+output: ${answer.text}

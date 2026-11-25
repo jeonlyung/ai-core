@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import pytest
+
+from app import tools
+from app.prompts import PromptRegistry
+from app.rag import MockRag
+from app.security import _user_table, deidentify, mask_output
+from app.workflow import Engine, check_when, get_workflows, resolve
+
+
+def user(token: str):
+    return _user_table()[token]
+
+
+def ctx(token="analyst-token"):
+    u = user(token)
+    return tools.ToolContext(user=u, kbs=u.kbs)
+
+
+# --- 개인정보 두 겹 --------------------------------------------------------
+
+
+def test_deidentify_then_mask():
+    text = "주민번호 780101-1234567, 연락처 010-1234-5678 로 안내함"
+    de = deidentify(text)
+    assert "780101-1234567" not in de.text  # 모델에 원문이 가지 않는다
+    assert set(de.kinds) == {"RRN", "PHONE"}
+    out, kinds = mask_output(de.text)
+    assert "******-*******" in out and "010-****-****" in out
+    assert set(kinds) == {"RRN", "PHONE"}
+
+
+def test_mask_output_catches_newly_leaked_pii():
+    """모델이 새로 뱉은 개인정보도 출력 단계에서 걸러야 한다."""
+    out, kinds = mask_output("확인된 계좌는 110-123-456789 입니다")
+    assert "110-123-456789" not in out and "ACCOUNT" in kinds
+
+
+# --- 권한 -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_restricted_kb_is_invisible_to_normal_role():
+    rag = MockRag()
+    q = "모의 침투 점검 주기"
+    assert all(c.doc_id != "SEC-001" for c in await rag.search(q, user("analyst-token").kbs, 6))
+    assert any(c.doc_id == "SEC-001" for c in await rag.search(q, user("admin-token").kbs, 6))
+
+
+@pytest.mark.asyncio
+async def test_tool_permission_is_enforced_in_call_tool():
+    r = await tools.call_tool(ctx("viewer-token"), "http_call", {"url": "http://localhost/x"})
+    assert not r.ok and "권한" in r.error
+
+
+@pytest.mark.asyncio
+async def test_post_filter_drops_out_of_scope_chunks():
+    """제품이 권한 밖 조각을 섞어 보내도 게이트웨이에서 떨어져야 한다."""
+    r = await tools.call_tool(ctx("viewer-token"), "search_documents", {"query": "휴가"})
+    assert r.ok
+    assert all(h["kb"] == "kb_public" for h in r.data["hits"])
+
+
+# --- 도구 -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_http_call_blocks_non_allowlisted_host():
+    r = await tools.call_tool(ctx("admin-token"), "http_call", {"url": "https://evil.example.net/x"})
+    assert not r.ok and "허용되지 않은" in r.error
+
+
+@pytest.mark.asyncio
+async def test_calculator_rejects_code_execution():
+    ok = await tools.call_tool(ctx(), "calculator", {"expression": "(1200000*3)/12"})
+    assert ok.data["value"] == 300000
+    bad = await tools.call_tool(ctx(), "calculator", {"expression": "__import__('os').system('ls')"})
+    assert not bad.ok
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_is_reported_not_raised():
+    r = await tools.call_tool(ctx(), "nope", {})
+    assert not r.ok and "없는 도구" in r.error
+
+
+# --- 표현식 / 조건 ---------------------------------------------------------
+
+
+def test_resolve_keeps_type_for_whole_expression():
+    scope = {"search": {"count": 3, "hits": [{"doc_id": "A"}]}}
+    assert resolve("${search.count}", scope) == 3
+    assert resolve("총 ${search.count}건", scope) == "총 3건"
+    assert resolve("${search.hits.0.doc_id}", scope) == "A"
+    assert resolve("${nope.x}", scope) is None
+
+
+def test_check_when():
+    scope = {"route": {"label": "qa"}, "search": {"count": 0}}
+    assert check_when("${route.label} != chitchat", scope)
+    assert not check_when("${route.label} == chitchat", scope)
+    assert check_when("${search.count} < 1", scope)
+    assert check_when(None, scope)
+
+
+# --- 프롬프트 버전 ---------------------------------------------------------
+
+
+def test_prompt_versions_and_rendering():
+    reg = PromptRegistry()
+    p, msgs = reg.render("answer", "v1", question="질문입니다", documents="문서")
+    assert p.version == "v1"
+    assert "질문입니다" in msgs[1]["content"]
+    assert "{{" not in msgs[1]["content"]  # 미치환 변수가 남지 않는다
+    assert reg.get("answer").version == "v2"  # active
+
+
+# --- 워크플로우 -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_rag_qa_runs_all_steps_and_cites():
+    wf = get_workflows().get("rag_qa")
+    res = await Engine(ctx()).run(wf, {"question": "비밀번호 규칙이 어떻게 되나요"})
+    assert [s.id for s in res.steps] == ["route", "search", "answer"]
+    assert all(s.status == "ok" for s in res.steps)
+    assert any(c.doc_id == "POL-001" for c in res.citations)
+    assert res.answer
+
+
+@pytest.mark.asyncio
+async def test_when_condition_skips_search_for_chitchat():
+    wf = get_workflows().get("rag_qa")
+    res = await Engine(ctx()).run(wf, {"question": "안녕 반가워"})
+    by_id = {s.id: s for s in res.steps}
+    assert by_id["route"].status == "ok"
+    assert by_id["search"].status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_parallel_step_runs_children():
+    wf = get_workflows().get("doc_report")
+    res = await Engine(ctx()).run(wf, {"question": "정보보안 지침 검토"})
+    assert "search" in res.outputs and "today" in res.outputs
+    assert res.outputs["today"]["ok"]
+
+
+@pytest.mark.asyncio
+async def test_agent_workflow_records_tool_calls():
+    wf = get_workflows().get("agent_qa")
+    res = await Engine(ctx()).run(wf, {"question": "보안 사고 신고 기한"})
+    assert res.outputs["act"]["calls"][0]["tool"] == "search_documents"
+    assert res.citations
