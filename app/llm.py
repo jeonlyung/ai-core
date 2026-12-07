@@ -245,8 +245,13 @@ def _approx_text(t: str) -> int:
     return max(1, len(t) // 3)
 
 
-def _approx(messages: list[dict[str, str]]) -> int:
-    return _approx_text("".join(m["content"] for m in messages))
+def _approx(messages: list[dict]) -> int:
+    # 이미지가 섞인 메시지(content 가 [{type:text}, {type:image_url}] 목록)는 글 부분만 센다
+    def text_of(c) -> str:
+        if isinstance(c, list):
+            return "".join(p.get("text", "") for p in c if isinstance(p, dict))
+        return str(c)
+    return _approx_text("".join(text_of(m["content"]) for m in messages))
 
 
 # --------------------------------------------------------------------------

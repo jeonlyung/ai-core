@@ -67,3 +67,25 @@ class FeedbackRequest(BaseModel):
     request_id: str
     score: int = Field(ge=-1, le=1)
     comment: str = ""
+
+
+class ListingDraftRequest(BaseModel):
+    """사진 → 판매글 초안. images 는 data URL(base64), categories 는 {코드: 이름} (마지막이 '기타')."""
+
+    images: list[str] = Field(min_length=1)
+    categories: dict[str, str] = Field(min_length=1)
+    hint: str = Field(default="", max_length=200)
+
+
+class ListingDraftResponse(BaseModel):
+    request_id: str
+    title: str
+    content: str
+    category: str
+    price: int | None = None
+    tags: list[str] = []
+    confidence: float = 0.0
+    model: str = ""
+    mock: bool = False  # LLM_MODE=mock 으로 만든 고정 초안인지
+    degraded: bool = False  # 모델 장애·출력 오류로 기본 틀을 준 것인지
+    latency_ms: float = 0.0

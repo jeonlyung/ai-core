@@ -19,13 +19,14 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
-from . import store
+from . import drafts, store
 from . import tools as tools_mod
 from .config import settings
 from .llm import get_llm
 from .prompts import get_prompts
 from .rag import get_rag
-from .schemas import ChatRequest, ChatResponse, FeedbackRequest, RunRequest
+from .schemas import (ChatRequest, ChatResponse, FeedbackRequest, ListingDraftRequest,
+                      ListingDraftResponse, RunRequest)
 from .security import AuthError, User, allowed_kbs, authenticate, deidentify, mask_output
 from .workflow import Engine, RunResult, get_workflows
 
@@ -195,6 +196,44 @@ async def run_workflow(
     return _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
                    wf_name=wf.name, question_raw=question, de_kinds=de.kinds,
                    res=res, user=user, kbs=kbs, started=started)
+
+
+@app.post("/v1/drafts/listing", response_model=ListingDraftResponse)
+async def draft_listing(
+    req: ListingDraftRequest, user: Annotated[User, Depends(current_user)]
+) -> ListingDraftResponse:
+    """사진 → 중고거래 판매글 초안 (제목·설명·카테고리·추천가).
+
+    권한은 워크플로우와 같은 규칙으로 'listing_draft' 실행 권한을 본다.
+    사진 원본은 저장하지 않고, 이력에는 메모와 결과 글만 남긴다.
+    """
+    if not user.may_run("listing_draft"):
+        raise HTTPException(403, "실행 권한이 없습니다: listing_draft")
+    started = time.perf_counter()
+    de = deidentify(req.hint)
+    try:
+        d = await drafts.listing_draft(req.images, req.categories, de.text)
+    except drafts.DraftInputError as e:
+        raise HTTPException(400, str(e)) from e
+    title, m1 = mask_output(d.title)
+    content, m2 = mask_output(d.content)
+    resp = ListingDraftResponse(
+        request_id=uuid.uuid4().hex[:12], title=title, content=content, category=d.category,
+        price=d.price, tags=d.tags, confidence=d.confidence, model=d.model, mock=d.mock,
+        degraded=d.degraded, latency_ms=round((time.perf_counter() - started) * 1000, 1),
+    )
+    store.write_audit({
+        "request_id": resp.request_id, "user_id": user.id, "user_role": user.role,
+        "session_id": "drafts", "workflow": "listing_draft",
+        "question": f"[사진 {len(req.images)}장] {mask_output(req.hint)[0]}",
+        "answer": f"{title}\n{content}", "kbs": [], "citations": [],
+        "masked": sorted(set(de.kinds) | set(m1) | set(m2)), "steps": [],
+        "prompt_versions": [d.prompt_version] if d.prompt_version else [], "model": d.model,
+        "degraded": d.degraded, "prompt_tokens": d.prompt_tokens,
+        "completion_tokens": d.completion_tokens, "llm_calls": 0 if d.mock else 1,
+        "latency_ms": resp.latency_ms,
+    })
+    return resp
 
 
 @app.get("/v1/workflows")

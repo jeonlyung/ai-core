@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     model_classify: str = "google/gemma-3-4b-it"
     model_summarize: str = "google/gemma-3-27b-it"
     model_fallback: str = ""  # 비면 주 모델 실패 시 이 모델로 한 번 더
+    # 이미지를 읽는 모델 (판매글 초안 등). Gemma 3 · Qwen2.5-VL 처럼 이미지 입력을 받는 모델 id
+    model_vision: str = "google/gemma-3-27b-it"
     # 서킷 브레이커: 연속 실패가 쌓이면 일정 시간 호출을 끊고 폴백 응답
     breaker_threshold: int = 5
     breaker_reset_sec: float = 30.0
@@ -46,6 +48,10 @@ class Settings(BaseSettings):
     http_allowlist: list[str] = ["http://localhost", "https://api.example.com"]
     http_tool_timeout: float = 10.0
 
+    # --- 이미지 → 글 초안 (판매글 등) ----------------------------------------
+    draft_max_images: int = 4
+    draft_max_image_bytes: int = 4_000_000  # base64 를 풀었을 때 한 장 크기
+
     # --- 워크플로우 ----------------------------------------------------
     default_workflow: str = "rag_qa"
     max_agent_steps: int = 4
@@ -62,6 +68,7 @@ class Settings(BaseSettings):
             "answer": self.model_answer,
             "classify": self.model_classify,
             "summarize": self.model_summarize,
+            "vision": self.model_vision,
         }.get(purpose, self.model_answer)
 
     def ensure_dirs(self) -> None:

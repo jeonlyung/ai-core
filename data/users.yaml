@@ -18,6 +18,11 @@ roles:
     kbs: [kb_public, kb_ops, kb_hr]
     tools: [search_documents, now, calculator, http_call]
     workflows: [rag_qa, summarize, agent_qa, doc_report]
+  # 업무 시스템이 서버끼리 부를 때 쓰는 계정 (예: 댕댕이월드 중고장터 AI 글쓰기)
+  service:
+    kbs: []
+    tools: []
+    workflows: [listing_draft]
   admin:
     kbs: ["*"]
     tools: ["*"]
@@ -44,6 +49,11 @@ users:
     dept: 정보시스템부
     role: admin
     token: admin-token
+  - id: SVC-DANGDANG
+    name: 댕댕이월드
+    dept: 연계시스템
+    role: service
+    token: dangdang-service-token   # mock 토큰. 운영에서는 SSO/JWT 검증으로 바뀌는 자리
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
 all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted]
