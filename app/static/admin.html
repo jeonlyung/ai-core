@@ -54,13 +54,10 @@
   <h1>AI Core 콘솔</h1>
   <span class="sub">게이트웨이 · 워크플로우 · LLM 운영</span>
   <span style="flex:1"></span>
-  <label class="sub">사용자</label>
-  <select id="who">
-    <option value="viewer-token">김열람 (viewer)</option>
-    <option value="member-token">이실무 (member)</option>
-    <option value="analyst-token">박분석 (analyst)</option>
-    <option value="admin-token" selected>최관리 (admin)</option>
-  </select>
+  <label class="sub" for="who">토큰</label>
+  <!-- 토큰은 화면에 박아 두지 않는다. value.env 의 AICORE_TOKEN_* 값을 붙여 넣는다 (이 탭에만 기억) -->
+  <input id="who" type="password" autocomplete="off" placeholder="value.env 의 AICORE_TOKEN_ADMIN" style="width:220px">
+  <span id="whoami" class="sub"></span>
   <span id="health" class="sub"></span>
 </header>
 
@@ -161,12 +158,20 @@ $('#samples').innerHTML = SAMPLES.map(s=>
   `<button onclick="document.querySelector('#q').value=this.textContent">${s}</button>`).join('');
 
 async function loadMyWorkflows(){
+  const me = await fetch('/v1/me',{headers:H()});
+  if(!me.ok){ $('#whoami').textContent = $('#who').value ? '토큰 확인 필요' : ''; return; }
+  const u = await me.json();
+  $('#whoami').textContent = `${u.name} (${u.role})`;
   const r = await fetch('/v1/workflows',{headers:H()});
   if(!r.ok) return;
   const ws = await r.json();
   $('#wf').innerHTML = ws.map(w=>`<option value="${w.name}">${w.name} — ${w.description}</option>`).join('');
 }
-$('#who').onchange = loadMyWorkflows;
+try { $('#who').value = sessionStorage.getItem('aicore.token') || ''; } catch(e) {}
+$('#who').onchange = () => {
+  try { sessionStorage.setItem('aicore.token', $('#who').value.trim()); } catch(e) {}
+  loadMyWorkflows();
+};
 
 function renderTrace(steps){
   $('#trace').innerHTML = steps.map(s=>{

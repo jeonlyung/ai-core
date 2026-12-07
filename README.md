@@ -20,14 +20,34 @@ RAG 제품은 `app/rag.py` 어댑터 한 장으로, LLM 서버는 `app/llm.py` �
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m uvicorn app.main:app --reload --port 8000
-# 브라우저에서 http://localhost:8000/admin
+# 브라우저에서 http://localhost:8000/admin  (상단에 value.env 의 AICORE_TOKEN_ADMIN 값을 붙여 넣기)
 ```
+
+### 비밀값(토큰·API 키)은 저장소 밖에
+
+토큰과 키는 저장소에 없습니다. 저장소 바깥의 `../value.env`(여러 프로젝트가 같이 쓰는 비밀 파일)에
+적어 두면 시작할 때 `AICORE_*` · `AI_CORE_*` 키만 읽어 옵니다. 다른 키(DB 비밀번호 등)는 읽지 않습니다.
+위치를 바꾸려면 `AICORE_SECRETS_FILE=/경로/파일`. 서버·컨테이너에서 환경변수로 직접 넣으면 그 값이 우선입니다.
+
+```ini
+# ../value.env
+AICORE_TOKEN_VIEWER=...      # openssl rand -hex 24
+AICORE_TOKEN_MEMBER=...
+AICORE_TOKEN_ANALYST=...
+AICORE_TOKEN_ADMIN=...
+AI_CORE_API_KEY=...          # 업무시스템(댕댕이월드) 서비스 계정. Spring 도 같은 값을 읽는다
+AICORE_LLM_API_KEY=...       # LLM 서버 키 (있을 때만)
+AICORE_RAG_API_KEY=...       # RAG 제품 키 (있을 때만)
+```
+
+`data/users.yaml` 에는 `token_env: AICORE_TOKEN_ADMIN` 처럼 **어느 환경변수를 볼지**만 적습니다.
+값이 비어 있는 계정은 로그인할 수 없습니다. 테스트는 `tests/conftest.py` 의 테스트용 값을 쓰고 value.env 는 읽지 않습니다.
 
 기본값이 `LLM_MODE=mock`, `RAG_MODE=mock` 이라 **GPU도 외부 제품도 없이 전체 흐름이
 끝까지 돕니다.** 검색은 내장 BM25 엔진이, 생성은 템플릿 생성기가 대신합니다.
 
 ```bash
-.venv/bin/python -m pytest -q          # 27개 테스트
+.venv/bin/python -m pytest -q          # 37개 테스트
 .venv/bin/python -m scripts.eval       # 골든 질문셋 13케이스 품질 측정
 .venv/bin/python -m scripts.eval -v --prompt answer=v1   # 프롬프트 버전 바꿔 비교
 ```
@@ -136,15 +156,15 @@ output: ${answer.text}
 같은 질문이라도 역할에 따라 근거가 달라집니다.
 
 ```bash
-curl -s localhost:8000/v1/chat -H 'Authorization: Bearer viewer-token' \
+curl -s localhost:8000/v1/chat -H "Authorization: Bearer $AICORE_TOKEN_VIEWER" \
   -H 'Content-Type: application/json' -d '{"question":"모의 침투 점검 주기는?"}'
 # citations → POL-001, AI-001   (대외비 문서는 애초에 검색되지 않음)
 
-curl -s localhost:8000/v1/chat -H 'Authorization: Bearer admin-token' ...
+curl -s localhost:8000/v1/chat -H "Authorization: Bearer $AICORE_TOKEN_ADMIN" ...
 # citations → SEC-001, OPS-001
 ```
 
-mock 사용자: `viewer-token` / `member-token` / `analyst-token` / `admin-token`
+mock 사용자: viewer / member / analyst / admin / service(업무시스템 연계). 토큰은 value.env 의 `AICORE_TOKEN_*`, `AI_CORE_API_KEY`
 (`data/users.yaml` 에서 역할별 지식베이스·도구·워크플로우를 조정)
 
 ## API
@@ -164,7 +184,7 @@ mock 사용자: `viewer-token` / `member-token` / `analyst-token` / `admin-token
 ### 사진 → 판매글 초안
 
 ```bash
-curl -s localhost:8000/v1/drafts/listing -H 'Authorization: Bearer dangdang-service-token' \
+curl -s localhost:8000/v1/drafts/listing -H "Authorization: Bearer $AI_CORE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"images":["data:image/jpeg;base64,..."], "categories":{"WALK":"산책용품","ETC":"기타"}, "hint":"리드줄"}'
 # → {"title":"...","content":"...","category":"WALK","price":15000,"mock":false,...}

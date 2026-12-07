@@ -152,3 +152,24 @@ async def test_agent_workflow_records_tool_calls():
     res = await Engine(ctx()).run(wf, {"question": "보안 사고 신고 기한"})
     assert res.outputs["act"]["calls"][0]["tool"] == "search_documents"
     assert res.citations
+
+
+# --- 토큰은 환경변수(value.env)에서 -----------------------------------------
+
+
+def test_account_without_token_env_cannot_login(monkeypatch):
+    from app import security
+    monkeypatch.delenv("AICORE_TOKEN_MEMBER")
+    security._all_users.cache_clear()
+    security._user_table.cache_clear()
+    try:
+        table = security._user_table()
+        assert "member-token" not in table
+        assert all(t for t in table)                      # 빈 토큰은 표에 없다
+        assert "U2001" in security.users_by_id()           # 계정 정보는 남아 있다 (eval 용)
+        with pytest.raises(security.AuthError):
+            security.authenticate("Bearer ")
+    finally:
+        monkeypatch.undo()
+        security._all_users.cache_clear()
+        security._user_table.cache_clear()

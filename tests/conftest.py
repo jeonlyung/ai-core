@@ -1,0 +1,18 @@
+"""테스트 전용 환경. app 을 import 하기 전에 실행된다.
+
+· 로컬 value.env 를 읽지 않게 한다 (개발자 PC 설정에 따라 결과가 달라지지 않도록)
+· 토큰은 테스트용 고정값을 넣는다. 실제 토큰은 저장소 밖 value.env 에만 있다.
+"""
+
+import os
+
+os.environ["AICORE_SECRETS_FILE"] = os.path.join(os.path.dirname(__file__), "_no_secrets_file")
+os.environ.update({
+    "AICORE_LLM_MODE": "mock",
+    "AICORE_RAG_MODE": "mock",
+    "AICORE_TOKEN_VIEWER": "viewer-token",
+    "AICORE_TOKEN_MEMBER": "member-token",
+    "AICORE_TOKEN_ANALYST": "analyst-token",
+    "AICORE_TOKEN_ADMIN": "admin-token",
+    "AI_CORE_API_KEY": "dangdang-service-token",
+})

@@ -1,4 +1,6 @@
-# SSO 대신 쓰는 mock 사용자. 토큰 = Authorization: Bearer <token>
+# SSO 대신 쓰는 mock 사용자. Authorization: Bearer <토큰>
+# 토큰 값은 저장소에 두지 않는다. token_env 가 가리키는 환경변수(로컬: git-workspace/value.env)에서 읽고,
+# 값이 비어 있으면 그 계정은 로그인할 수 없다. 새 토큰: openssl rand -hex 24
 # 실제로는 여기가 SSO/JWT 검증 + 조직 권한 조회 자리다.
 #
 # 역할마다 세 가지를 통제한다.
@@ -33,27 +35,27 @@ users:
     name: 김열람
     dept: 고객지원팀
     role: viewer
-    token: viewer-token
+    token_env: AICORE_TOKEN_VIEWER
   - id: U2001
     name: 이실무
     dept: 운영팀
     role: member
-    token: member-token
+    token_env: AICORE_TOKEN_MEMBER
   - id: U3001
     name: 박분석
     dept: 기획팀
     role: analyst
-    token: analyst-token
+    token_env: AICORE_TOKEN_ANALYST
   - id: U9001
     name: 최관리
     dept: 정보시스템부
     role: admin
-    token: admin-token
+    token_env: AICORE_TOKEN_ADMIN
   - id: SVC-DANGDANG
     name: 댕댕이월드
     dept: 연계시스템
     role: service
-    token: dangdang-service-token   # mock 토큰. 운영에서는 SSO/JWT 검증으로 바뀌는 자리
+    token_env: AI_CORE_API_KEY   # 댕댕이월드(Spring)와 같은 value.env 값을 같이 쓴다
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
 all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted]

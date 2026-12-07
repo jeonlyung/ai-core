@@ -22,14 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import store, tools  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.prompts import get_prompts  # noqa: E402
-from app.security import _user_table, deidentify, mask_output  # noqa: E402
+from app.security import deidentify, mask_output, users_by_id  # noqa: E402
 from app.workflow import Engine, get_workflows  # noqa: E402
 
 GOLDEN = Path(__file__).resolve().parent.parent / "eval" / "golden.yaml"
 
 
 async def run_case(c: dict) -> dict:
-    user = _user_table()[c["user"]]
+    user = users_by_id()[c["user"]]   # 사용자 ID (토큰은 value.env 에만 있다)
     wf = get_workflows().get(c.get("workflow", settings.default_workflow))
     de = deidentify(c["question"])
     ctx = tools.ToolContext(user=user, kbs=list(user.kbs))

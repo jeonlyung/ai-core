@@ -10,6 +10,7 @@ RAG 제품에 권한 필터가 없다는 전제를 기본값으로 둔다. 그�
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -45,18 +46,34 @@ class PermissionError_(Exception):
 
 
 @lru_cache
-def _user_table() -> dict[str, User]:
+def _all_users() -> list[tuple[str | None, User]]:
+    """(토큰, 사용자) 목록. 토큰은 users.yaml 이 아니라 token_env 가 가리키는 환경변수에서 읽는다.
+
+    환경변수가 비어 있으면 토큰은 None → 그 계정으로는 로그인할 수 없다 (실수로 빈 토큰이 통하지 않게).
+    """
     raw = yaml.safe_load(settings.users_file.read_text(encoding="utf-8"))
     roles, all_kbs = raw["roles"], raw.get("all_kbs", [])
-    table: dict[str, User] = {}
+    out: list[tuple[str | None, User]] = []
     for u in raw["users"]:
         r = roles[u["role"]]
         kbs = list(all_kbs) if "*" in r["kbs"] else list(r["kbs"])
-        table[u["token"]] = User(
+        token = (os.environ.get(u["token_env"]) or "").strip() or None
+        out.append((token, User(
             id=u["id"], name=u["name"], dept=u["dept"], role=u["role"],
             kbs=kbs, tools=list(r["tools"]), workflows=list(r["workflows"]),
-        )
-    return table
+        )))
+    return out
+
+
+@lru_cache
+def _user_table() -> dict[str, User]:
+    """토큰 → 사용자 (토큰이 설정된 계정만)"""
+    return {t: u for t, u in _all_users() if t}
+
+
+def users_by_id() -> dict[str, User]:
+    """사용자 ID → 사용자 (토큰 설정과 무관. 품질 측정 스크립트용)"""
+    return {u.id: u for _, u in _all_users()}
 
 
 def authenticate(authorization: str | None) -> User:

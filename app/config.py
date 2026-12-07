@@ -1,13 +1,35 @@
-"""설정 한 곳. 환경변수 AICORE_* 또는 .env 로 덮어쓴다."""
+"""설정 한 곳. 환경변수 AICORE_* 또는 .env 로 덮어쓴다.
+
+비밀값(토큰·API 키)은 저장소에 두지 않는다. 저장소 밖의 공용 비밀 파일
+(기본: ../value.env, AICORE_SECRETS_FILE 로 바꿀 수 있음)에서 AICORE_* / AI_CORE_* 키만 읽어
+환경변수로 올린다. 이미 있는 환경변수가 우선이다 (서버·컨테이너에서 직접 넣은 값, 테스트 값).
+"""
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import dotenv_values
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
+SECRET_PREFIXES = ("AICORE_", "AI_CORE_")
+
+
+def load_secrets_file() -> Path | None:
+    """공용 비밀 파일에서 이 서비스가 쓰는 키만 환경변수로 올린다 (DB 비밀번호 같은 남의 키는 안 읽음)."""
+    path = Path(os.environ.get("AICORE_SECRETS_FILE") or ROOT.parent / "value.env")
+    if not path.is_file():
+        return None
+    for k, v in dotenv_values(path).items():
+        if k.startswith(SECRET_PREFIXES) and v is not None and k not in os.environ:
+            os.environ[k] = v
+    return path
+
+
+load_secrets_file()
 
 
 class Settings(BaseSettings):
