@@ -54,12 +54,10 @@ AICORE_RAG_API_KEY=...       # RAG 제품 키 (있을 때만)
 
 ## 실제 모델·제품 붙이기
 
-```bash
-cp .env.example .env
-```
+기본값은 모두 `app/config.py` 에 있습니다. 바꿀 값만 `../value.env` 에 `AICORE_<설정 이름>` 으로 적습니다.
 
 ```ini
-# vLLM 을 띄웠다면 (OpenAI 호환 포트)
+# ../value.env — vLLM 을 띄웠다면 (OpenAI 호환 포트)
 AICORE_LLM_MODE=openai
 AICORE_LLM_BASE_URL=http://gpu-server:8000/v1
 AICORE_MODEL_ANSWER=google/gemma-3-27b-it     # 답변용 큰 모델

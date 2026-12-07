@@ -5,3 +5,9 @@ __pycache__/
 var/
 .pytest_cache/
 .DS_Store
+
+# 설정 견본 (로컬에만 두고 올리지 않음). 비밀값은 ../value.env
+.env.example
+.env.*
+value.env
+*.sqlite
