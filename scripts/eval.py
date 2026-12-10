@@ -18,6 +18,10 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# 골든 질문셋은 샘플 사내 규정 문서 기준이다 (서비스 문서는 data/docs)
+import os  # noqa: E402
+
+os.environ.setdefault("AICORE_DOCS_DIR", str(Path(__file__).resolve().parent.parent / "data" / "samples" / "docs"))
 
 from app import store, tools  # noqa: E402
 from app.config import settings  # noqa: E402

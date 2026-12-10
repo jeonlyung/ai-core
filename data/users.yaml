@@ -22,9 +22,9 @@ roles:
     workflows: [rag_qa, summarize, agent_qa, doc_report]
   # 업무 시스템이 서버끼리 부를 때 쓰는 계정 (예: 댕댕이월드 중고장터 AI 글쓰기)
   service:
-    kbs: []
-    tools: []
-    workflows: [listing_draft]
+    kbs: [kb_dangdang]
+    tools: [search_documents]
+    workflows: [listing_draft, dangdang_chat]
   admin:
     kbs: ["*"]
     tools: ["*"]
@@ -58,4 +58,4 @@ users:
     token_env: AI_CORE_API_KEY   # 댕댕이월드(Spring)와 같은 value.env 값을 같이 쓴다
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
-all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted]
+all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang]

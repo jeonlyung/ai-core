@@ -7,6 +7,8 @@
 import os
 
 os.environ["AICORE_SECRETS_FILE"] = os.path.join(os.path.dirname(__file__), "_no_secrets_file")
+# 기존 테스트는 샘플 사내 규정 문서 기준. 댕댕이월드 문서(data/docs)는 test_chatbot 에서 따로 본다
+os.environ["AICORE_DOCS_DIR"] = os.path.join(os.path.dirname(__file__), "..", "data", "samples", "docs")
 os.environ.update({
     "AICORE_LLM_MODE": "mock",
     "AICORE_RAG_MODE": "mock",
