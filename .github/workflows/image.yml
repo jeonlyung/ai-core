@@ -1,0 +1,36 @@
+# ai-core 컨테이너 이미지를 GitHub 서버에서 빌드해 ghcr.io 에 올린다.
+# 회사 네트워크(SSL 검사)에서는 pip 설치가 막혀 로컬 빌드가 어려워서, 빌드는 여기서 하고 로컬은 pull 만 한다.
+#   실행: v0.1.0 같은 태그를 push 하거나 Actions 화면에서 수동 실행
+#   결과: ghcr.io/jeonlyung/ai-core:<태그>, :latest
+# 비밀값은 이미지에 넣지 않는다 (토큰은 실행 시 k8s Secret 으로 주입).
+# GITHUB_TOKEN 은 GitHub 가 실행마다 자동 발급·폐기하는 일회용 토큰이라 따로 등록할 필요가 없다.
+name: image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest

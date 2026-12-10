@@ -11,3 +11,6 @@ var/
 .env.*
 value.env
 *.sqlite
+certs/
+*.pem
+*.crt
