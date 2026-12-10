@@ -1,0 +1,77 @@
+name: dangdang_chat
+description: 댕댕이월드 챗봇 - 서비스 안내·반려견 상식을 지식 문서(kb_dangdang)를 근거로 답한다
+inputs: [question, prev_question]
+
+steps:
+  # 1) 질문 나누기. 룰로만 가르고 모델 호출은 아낀다
+  #    pet : 반려견 건강·상식 질문은 "자료 없음"으로 끝나면 안 되므로 4) 확인을 건너뛰고 항상 답한다 (병원 안내 포함)
+  #    chitchat : 인사·잡담은 검색하지 않는다
+  - id: route
+    type: classify
+    input: ${inputs.question}
+    labels: [ask, pet, chitchat]
+    rules:
+      pet: ["먹었", "삼켰", "주워 먹", "먹어도", "먹으면", "음식", "토해", "토를", "구토", "설사", "아파", "아프", "증상",
+            "경련", "숨을", "헐떡", "열이", "병원", "접종", "중독", "피가", "절뚝", "여름", "더위", "열사병", "화상"]
+      chitchat: ["안녕", "반가워", "고마워", "감사합니다", "ㅎㅎ", "ㅋㅋ", "누구야", "누구니"]
+    llm: false
+    default: ask
+
+  # 2) 앞 대화에 이어지는 질문인지 ("거래완료된 것도 돼요?", "그건요?")
+  #    이어지는 질문일 때만 바로 앞 질문을 붙여 검색한다. 새 질문에 앞 질문을 붙이면 엉뚱한 자료가 섞인다
+  - id: follow
+    type: classify
+    when: "${route.label} == ask"
+    input: ${inputs.question}
+    labels: [new, followup]
+    rules:
+      followup: ["도 돼", "도 되", "도 가능", "그거", "그건", "그것", "그럼", "그러면", "이것도"]   # "~은요?" 는 새 질문에도 많이 써서 뺐다
+    llm: false
+    default: new
+
+  - id: prev_q        # 이어지는 질문이면 검색어·확인·답변 질문 앞에 붙일 앞 질문
+    type: transform
+    when: "${follow.label} == followup"
+    value: "${inputs.prev_question} "
+
+
+  # 3) 검색. 서비스 계정에 허용된 지식베이스(kb_dangdang)만 본다. 작은 모델은 자료가 많으면 섞어 답해서 3개만
+  - id: search
+    type: retrieve
+    when: "${route.label} != chitchat"
+    query: "${prev_q.text}${inputs.question}"
+    top_k: 3
+
+  # 4) 찾은 자료에 정말 답이 있는지 작은 모델에게 yes/no 로 확인한다 (약 0.4초)
+  #    검색은 비슷한 단어만 있어도 뭔가를 찾아오기 때문에, 없는 기능을 물으면 엉뚱한 답을 하던 문제를 막는다
+  #    상위 2개 문단만 짧게 보여 준다. 자료를 많이 주면 작은 모델이 답이 있어도 "없다"고 판단했다
+  #    이어지는 질문은 앞 질문과 합친 한 문장으로 확인한다 (따로 보여 주면 작은 모델이 맥락을 놓쳤다)
+  - id: check
+    type: classify
+    when: "${route.label} == ask"
+    input: "[질문]\n${prev_q.text}${inputs.question}\n\n[자료]\n- ${search.hits.0.section}: ${search.hits.0.snippet}\n- ${search.hits.1.section}: ${search.hits.1.snippet}"
+    labels: ["yes", "no"]   # 따옴표 필수: YAML 은 yes/no 를 true/false 로 읽는다
+    hint: "[자료]가 [질문]과 같은 기능·주제를 안내하고 있으면 yes, [질문]이 묻는 기능이 [자료]에 아예 없으면 no"
+    default: "yes"
+
+  # 5-1) 자료에 답이 없으면 모델을 부르지 않고 정해진 안내로 답한다
+  - id: nodoc
+    type: transform
+    when: "${check.label} == no"
+    value: "그 부분은 아직 안내 자료가 없어요. 화면 아래 '문의하기'로 알려 주시면 확인해 드릴게요."
+
+  # 5-2) 답이 있으면(또는 건강 질문·잡담이면) 자료를 근거로 짧고 친근하게 답한다. 모델이 죽으면 검색 결과를 그대로 보여 준다
+  #      마지막 스텝이어야 화면으로 글자가 실시간(스트리밍)으로 나간다
+  - id: answer
+    type: llm
+    when: "${check.label} != no"
+    prompt: chatbot
+    purpose: answer
+    use_history: true
+    fallback_from: search
+    temperature: 0.3
+    vars:
+      question: "${prev_q.text}${inputs.question}"   # 이어지는 질문이면 앞 질문과 합친 문장
+      documents: ${search.text}
+
+output: "${nodoc.text}${answer.text}"

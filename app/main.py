@@ -66,6 +66,7 @@ def _prepare(req_workflow: str | None, user: User):
 def _finish(
     *, request_id: str, session_id: str, wf_name: str, question_raw: str,
     de_kinds: list[str], res: RunResult, user: User, kbs: list[str], started: float,
+    keep_memory: bool = True,
 ) -> ChatResponse:
     answer, masked_out = mask_output(res.answer)
     resp = ChatResponse(
@@ -75,8 +76,9 @@ def _finish(
         usage=res.usage, latency_ms=round((time.perf_counter() - started) * 1000, 1),
         model=res.model, prompt_versions=res.prompt_versions,
     )
-    store.add_memory(session_id, user.id, "user", question_raw[:4000])
-    store.add_memory(session_id, user.id, "assistant", answer[:4000])
+    if keep_memory:
+        store.add_memory(session_id, user.id, "user", question_raw[:4000])
+        store.add_memory(session_id, user.id, "assistant", answer[:4000])
     store.write_audit({
         "request_id": resp.request_id, "user_id": user.id, "user_role": user.role,
         "session_id": session_id, "workflow": wf_name,
@@ -91,10 +93,21 @@ def _finish(
     return resp
 
 
-def _inputs(wf, question: str, variables: dict[str, Any]) -> dict[str, Any]:
+def _history(req: ChatRequest) -> list[dict[str, str]]:
+    """대화 이력. 호출 측이 보냈으면 그것(개인정보는 가려서), 아니면 서버에 저장된 세션 메모리."""
+    if req.history is None:
+        return store.get_memory(req.session_id, settings.memory_turns)
+    recent = req.history[-settings.memory_turns * 2:]
+    return [{"role": m.role, "content": deidentify(m.content).text} for m in recent]
+
+
+def _inputs(wf, question: str, variables: dict[str, Any],
+            history: list[dict[str, str]] | None = None) -> dict[str, Any]:
     data = {k: "" for k in wf.inputs}
     data.update(variables)
     data["question"] = question
+    # 이어지는 질문("그건 얼마예요?")을 검색할 수 있게 바로 앞 사용자 질문을 같이 넘긴다 (워크플로우가 쓰면 씀)
+    data["prev_question"] = next((m["content"] for m in reversed(history or []) if m["role"] == "user"), "")
     return data
 
 
@@ -111,12 +124,13 @@ async def chat(req: ChatRequest, user: Annotated[User, Depends(current_user)]) -
     de = deidentify(req.question)  # 모델·외부 제품에 원문 개인정보를 넘기지 않는다
     ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.variables)
     res = await Engine(ctx).run(
-        wf, _inputs(wf, de.text, req.variables),
-        history=store.get_memory(req.session_id, settings.memory_turns),
+        wf, _inputs(wf, de.text, req.variables, hist := _history(req)),
+        history=hist,
     )
     return _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
                    wf_name=wf.name, question_raw=req.question, de_kinds=de.kinds,
-                   res=res, user=user, kbs=kbs, started=started)
+                   res=res, user=user, kbs=kbs, started=started,
+                   keep_memory=req.history is None)
 
 
 @app.post("/v1/chat/stream")
@@ -140,8 +154,8 @@ async def chat_stream(req: ChatRequest, user: Annotated[User, Depends(current_us
         async def runner() -> None:
             try:
                 done["res"] = await Engine(ctx).run(
-                    wf, _inputs(wf, de.text, req.variables),
-                    history=store.get_memory(req.session_id, settings.memory_turns),
+                    wf, _inputs(wf, de.text, req.variables, hist := _history(req)),
+                    history=hist,
                     emit=emit, stream_final=True,
                 )
             except Exception as e:  # noqa: BLE001
@@ -168,7 +182,8 @@ async def chat_stream(req: ChatRequest, user: Annotated[User, Depends(current_us
                         "citations": [c.model_dump() for c in res.citations]})
         resp = _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
                        wf_name=wf.name, question_raw=req.question, de_kinds=de.kinds,
-                       res=res, user=user, kbs=kbs, started=started)
+                       res=res, user=user, kbs=kbs, started=started,
+                       keep_memory=req.history is None)
         yield _sse({"type": "final", "response": resp.model_dump()})
         yield "data: [DONE]\n\n"
 

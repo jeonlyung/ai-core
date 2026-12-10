@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -33,11 +33,18 @@ class Usage(BaseModel):
     llm_calls: int = 0
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]  # system 은 받지 않는다 (프롬프트 주입 방지)
+    content: str = Field(max_length=4000)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     session_id: str = "default"
     workflow: str | None = None  # 비우면 기본 워크플로우
     variables: dict[str, Any] = Field(default_factory=dict)  # 호출 측이 넘기는 추가 입력
+    # 대화 이력을 호출 측(브라우저 등)이 들고 있을 때 같이 보낸다. 주면 서버 메모리 대신 이것을 쓰고 저장도 하지 않는다
+    history: list[HistoryMessage] | None = Field(default=None, max_length=40)
 
 
 class RunRequest(BaseModel):
