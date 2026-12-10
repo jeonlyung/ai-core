@@ -15,8 +15,9 @@
 | 저장소(DB) | SQLite (표준 라이브러리 `sqlite3`) — 사용 이력·대화 메모리·피드백 |
 | 설정 | pydantic-settings (`AICORE_*` 환경변수), 비밀값은 저장소 밖 `../value.env` |
 | 기본 실행 모드 | `LLM_MODE=mock`, `RAG_MODE=mock` → GPU·외부 제품 없이 전체 흐름 동작 |
-| 기본 포트 | 8000 (`PORT=8010 ./run.sh` 로 변경) |
-| 규모 | 파이썬 약 2,900줄 · 테스트 37개 · 품질 측정 13케이스 |
+| 로컬 모델 | Ollama + `gemma3:4b` (value.env 로 전환) |
+| 기본 포트 | 8010 (8000 은 ai-serving 자리라 피함, `PORT=… ./run.sh` 로 변경) |
+| 규모 | 파이썬 약 2,900줄 · 테스트 51개 · 품질 측정 13케이스 |
 
 ```
                  ┌──────────── ai-core 가 맡는 영역 ────────────┐
@@ -62,11 +63,12 @@ ai-core/
 │  ├─ drafts.py               사진 → 판매글 초안 (이미지 모델)
 │  ├─ store.py                SQLite: 이력·메모리·피드백
 │  ├─ schemas.py              API 입출력 모델
-│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing)
-│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report)
+│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot)
+│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat)
 │  └─ static/admin.html       운영 콘솔 (단일 HTML)
 ├─ data/
-│  ├─ docs/*.md               샘플 지식 문서 6건 (가상 사내 규정, 지식베이스 4종)
+│  ├─ docs/*.md               댕댕이월드 지식 문서 (FAQ 5건 + 반려견 상식, kb_dangdang)
+│  ├─ samples/docs/*.md       샘플 사내 규정 6건 (테스트·품질 측정용)
 │  └─ users.yaml              mock 사용자·역할·권한 (토큰 값은 value.env)
 ├─ eval/golden.yaml           품질 측정 질문셋 13건
 ├─ scripts/eval.py            품질 측정 실행기
@@ -163,6 +165,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `summarize` | 요약 + 근거 인용 |
 | `report` | 검토 보고서 초안 |
 | `listing` | 사진 → 판매글 JSON |
+| `chatbot` | 댕댕이월드 안내 챗봇 (v1 → v2: 인사 반복·내용 섞기·없는 기능 답변 개선) |
 
 ### 4.9 `app/drafts.py` — 사진 → 판매글 초안 (202줄)
 | 단계 | 내용 |
@@ -196,6 +199,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `summarize` | retrieve → transform → llm | 받은 글 또는 검색 결과 요약 (글을 주면 검색은 건너뜀) |
 | `agent_qa` | agent → llm | 모델이 도구를 골라 쓰는 질문 (계산·외부 조회) |
 | `doc_report` | parallel(retrieve + tool) → llm | 검색·현재시각을 동시에 돌려 정해진 목차로 보고서 초안 |
+| `dangdang_chat` | classify(분류) → classify(이어지는 질문) → retrieve → classify(답이 있나, 모델) → transform(자료 없음) / llm | 댕댕이월드 챗봇. 건강 질문은 확인을 건너뛰고 항상 병원 안내 포함 답변 |
 
 ---
 
@@ -203,7 +207,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 
 | 메서드 | 경로 | 권한 | 설명 |
 |---|---|---|---|
-| POST | `/v1/chat` | 로그인 + 워크플로우 권한 | 질의응답 |
+| POST | `/v1/chat` | 로그인 + 워크플로우 권한 | 질의응답 (`history` 를 주면 서버 메모리 대신 사용·저장 안 함) |
 | POST | `/v1/chat/stream` | 〃 | 같은 요청, SSE 로 스텝·토큰 실시간 |
 | POST | `/v1/workflows/{name}/run` | 〃 | 워크플로우 직접 실행 |
 | POST | `/v1/drafts/listing` | `listing_draft` | 사진 → 판매글 초안 |
@@ -226,7 +230,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | member (이실무) | public·ops | + 계산기 | + summarize | `AICORE_TOKEN_MEMBER` |
 | analyst (박분석) | public·ops·hr | + http_call | + agent_qa·doc_report | `AICORE_TOKEN_ANALYST` |
 | admin (최관리) | 전체 | 전체 | 전체 + 운영 콘솔 | `AICORE_TOKEN_ADMIN` |
-| service (댕댕이월드) | 없음 | 없음 | listing_draft | `AI_CORE_API_KEY` (Spring 과 공유) |
+| service (댕댕이월드) | kb_dangdang | 검색 | listing_draft · dangdang_chat | `AI_CORE_API_KEY` (Spring 과 공유) |
 
 실서비스에서는 이 파일 자리가 SSO/JWT 검증 + 조직 권한 조회로 바뀐다.
 
@@ -259,9 +263,9 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 ## 9. 실행 · 테스트
 
 ```bash
-./run.sh                                   # 가상환경 생성 + 설치 + 8000 포트 실행
-PORT=8010 ./run.sh                         # 포트 변경 (ai-serving 과 겹칠 때)
-.venv/bin/python -m pytest -q              # 테스트 37개 (value.env 는 읽지 않음)
+./run.sh                                   # 가상환경 생성 + 설치 + 8010 포트 실행
+PORT=8020 ./run.sh                         # 포트 변경
+.venv/bin/python -m pytest -q              # 테스트 51개 (value.env 는 읽지 않음)
 .venv/bin/python -m scripts.eval           # 골든 질문셋 13케이스 품질 측정
 .venv/bin/python -m scripts.eval -v --prompt answer=v1   # 프롬프트 버전 비교
 ```
@@ -270,6 +274,7 @@ PORT=8010 ./run.sh                         # 포트 변경 (ai-serving 과 겹�
 |---|---|
 | `test_api.py` | 인증, 워크플로우·지식베이스 권한, 근거·스텝 응답, 개인정보 마스킹, SSE, 대화 메모리, 관리자 API, /readyz·/metrics |
 | `test_core.py` | 비식별·마스킹, 지식베이스 권한, 도구 권한·허용목록, 워크플로우 조건, 토큰 환경변수 |
+| `test_chatbot.py` | 챗봇: 문서 6종 검색 정확도, 잡담·건강·자료 없음 분기, 이어지는 질문, 호출 측 이력, 권한 |
 | `test_drafts.py` | 판매글 초안: 권한, 이미지 검사, 개인정보 마스킹, 모델 출력 재검사, 장애 폴백 |
 | `conftest.py` | 테스트용 고정 토큰 · mock 모드 (개발 PC 설정과 무관하게) |
 
@@ -280,6 +285,7 @@ PORT=8010 ./run.sh                         # 포트 변경 (ai-serving 과 겹�
 | 상대 | 방식 | 상태 |
 |---|---|---|
 | 댕댕이월드(Spring) 중고장터 | `POST /v1/drafts/listing`, `service` 계정 | 연동 완료 · Spring `MARKET_AI_ENABLED` 로 켜고 끔 |
-| LLM 서빙 (vLLM · Ollama · ai-serving) | OpenAI 호환 API | `LLM_MODE=openai` 로 전환 (현재 mock) |
+| 댕댕이월드(Spring) 챗봇 | `POST /v1/chat/stream` + `dangdang_chat`, 이력은 브라우저가 보냄 | 연동 완료 · Spring `CHATBOT_PROVIDER=aicore` |
+| LLM 서빙 (vLLM · Ollama · ai-serving) | OpenAI 호환 API | 로컬은 Ollama + gemma3:4b 사용 중 (value.env) |
 | 외부 RAG 제품 | REST 어댑터 | `RAG_MODE=http` 로 전환 (현재 내장 BM25) |
 | 모니터링 (Prometheus) | `/metrics` | 수집기만 붙이면 됨 |
