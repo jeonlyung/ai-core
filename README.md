@@ -10,7 +10,7 @@
 ```
 
 **스택**: Python 3.14 · FastAPI · Uvicorn · Pydantic · httpx · SQLite
-**상세 명세**: [docs/AI-CORE_SPEC.md](docs/AI-CORE_SPEC.md) (파일별 기능 · 워크플로우 · 권한 · 설정)
+**상세 명세**: [docs/AI-CORE_SPEC.md](docs/AI-CORE_SPEC.md) (파일별 기능 · 워크플로우 · 권한)
 
 ## 실행
 
@@ -22,20 +22,7 @@ PORT=8020 ./run.sh       # 포트 변경
 ```
 
 기본은 `mock` 모드라 GPU · 외부 제품 없이 전체 흐름이 돈다.
-로컬에서 실제 모델을 쓰려면 Ollama + Gemma: `brew install ollama && ollama pull gemma3:4b` 후 아래처럼 설정.
-
-## 설정 · 비밀값
-
-기본값은 `app/config.py`. 바꿀 값과 비밀값은 저장소 **밖** `../value.env` 에 `AICORE_*` 로 적는다.
-
-```ini
-# ../value.env
-AICORE_TOKEN_ADMIN=...           # 사용자 토큰 (VIEWER · MEMBER · ANALYST · ADMIN)
-AI_CORE_API_KEY=...              # 업무 시스템(댕댕이월드) 서비스 계정
-AICORE_LLM_MODE=openai           # 실제 모델로 전환 (기본 mock)
-AICORE_LLM_BASE_URL=http://localhost:11434/v1   # Ollama (GPU 서버면 vLLM 주소)
-AICORE_MODEL_ANSWER=gemma3:4b    # 용도별 모델 (ANSWER · CLASSIFY · SUMMARIZE · VISION)
-```
+로컬에서 실제 모델을 쓰려면 Ollama + Gemma (`brew install ollama && ollama pull gemma3:4b`).
 
 ## 댕댕이월드 챗봇
 
