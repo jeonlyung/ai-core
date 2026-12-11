@@ -92,3 +92,32 @@ async def test_openai_mode_sends_images_and_falls_back(monkeypatch):
     assert [p["type"] for p in parts] == ["text", "image_url", "image_url"]
     assert sent["kw"]["purpose"] == "vision"
     assert d.degraded and d.category == "TOY" and d.title   # 장애여도 기본 틀은 준다
+
+
+def test_v2_output_is_composed_without_invented_details():
+    # 작은 모델에게는 보이는 것만 받고, 본문은 정해진 틀로 만든다
+    text = '{"item": "강아지 레인코트", "category": "WEAR", "color": "노란색, 흰색", ' \
+           '"features": ["방수 원단", "방수 원단", "노란색 후드", "튼튼한 튼튼한 단추"], "price": 12000}'
+    d = drafts.parse_listing(text, {"WEAR": "의류", **CATS}, "")   # '기타'(ETC)가 마지막
+    assert d.title == "강아지 레인코트 (노란색)"           # 대표 색 하나만
+    assert d.category == "WEAR" and d.price == 12000 and not d.degraded
+    assert "· 특징: 노란색, 방수 원단" in d.content          # 중복·색 겹침 제거, 최대 2개
+    assert "튼튼한 튼튼한" not in d.content
+    assert "· 사이즈: (직접 적어 주세요)" in d.content      # 의류는 사이즈 칸
+    for invented in ("양호", "넉넉", "새것", "깨끗"):
+        assert invented not in d.content
+
+
+def test_v2_uses_seller_hint_and_rescues_etc_category():
+    text = '{"item": "자동차 시트", "category": "ETC", "color": "흰색", "features": [], "price": null}'
+    cats = {"FOOD": "사료/간식", "CARRIER": "이동장/카시트", "ETC": "기타"}
+    d = drafts.parse_listing(text, cats, "강아지 카시트 중형")
+    assert d.title.startswith("강아지 카시트 중형")           # 판매자가 적은 이름이 우선
+    assert d.category == "CARRIER"                             # '기타'로 빠져도 이름의 단서로 바로잡음
+    food = drafts.parse_listing('{"item": "연어 사료 2kg", "category": "FOOD"}', cats, "")
+    assert "유통기한·개봉 여부" in food.content
+
+
+def test_v2_empty_item_is_degraded():
+    d = drafts.parse_listing('{"item": "", "category": "TOY"}', CATS, "")
+    assert d.degraded
