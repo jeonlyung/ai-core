@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-core
+  namespace: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ai-core }
+  template:
+    metadata:
+      labels: { app: ai-core }
+    spec:
+      containers:
+        - name: ai-core
+          image: ghcr.io/jeonlyung/ai-core:v0.1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8010
+          envFrom:
+            - configMapRef: { name: ai-core-config }
+            - secretRef:    { name: ai-core-secret }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8010 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8010 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { cpu: "1",  memory: 512Mi }
+          volumeMounts:
+            - name: var
+              mountPath: /app/var
+      volumes:
+        - name: var
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-core
+  namespace: ai
+spec:
+  selector: { app: ai-core }
+  ports:
+    - port: 8010
+      targetPort: 8010

@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-models
+  namespace: ai
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: ai
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: ollama }
+  template:
+    metadata:
+      labels: { app: ollama }
+    spec:
+      # 회사 네트워크처럼 HTTPS 를 검사하는 곳에서는 모델 저장소(registry.ollama.ai) 인증서를 못 믿어 pull 이 실패한다.
+      # 이미지에 들어 있는 공인 인증서 + (있으면) ConfigMap corp-ca 의 회사 인증서를 합쳐서 쓴다.
+      #  - corp-ca 가 없어도(optional) 공인 인증서만으로 동작하므로 집·서버·운영 어디서든 그대로 쓸 수 있다.
+      #  - 회사 인증서를 바꾸면 ConfigMap 만 갱신하고 파드를 다시 시작하면 된다.
+      initContainers:
+        - name: build-ca-bundle
+          image: ollama/ollama:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              cat /etc/ssl/certs/ca-certificates.crt > /merged-ca/ca-bundle.pem
+              for f in /corp-ca/*.pem; do
+                [ -f "$f" ] && { echo >> /merged-ca/ca-bundle.pem; cat "$f" >> /merged-ca/ca-bundle.pem; }
+              done
+              echo "합친 인증서 수: $(grep -c 'BEGIN CERTIFICATE' /merged-ca/ca-bundle.pem)"
+          volumeMounts:
+            - name: merged-ca
+              mountPath: /merged-ca
+            - name: corp-ca
+              mountPath: /corp-ca
+              readOnly: true
+      containers:
+        - name: ollama
+          image: ollama/ollama:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 11434
+          env:
+            - name: OLLAMA_KEEP_ALIVE
+              value: "24h"
+            - name: SSL_CERT_FILE
+              value: /merged-ca/ca-bundle.pem
+          readinessProbe:
+            httpGet: { path: /, port: 11434 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "2", memory: 4Gi }
+            limits:   { memory: 6Gi }
+          volumeMounts:
+            - name: models
+              mountPath: /root/.ollama
+            - name: merged-ca
+              mountPath: /merged-ca
+              readOnly: true
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: ollama-models
+        - name: merged-ca
+          emptyDir: {}
+        - name: corp-ca
+          configMap:
+            name: corp-ca
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: ai
+spec:
+  selector: { app: ollama }
+  ports:
+    - port: 11434
+      targetPort: 11434
