@@ -338,7 +338,8 @@ class Engine:
                 return {"label": label, "source": "rule", "_detail": f"{label} (룰)"}
         if raw.get("llm", True):  # 2차: 작은 모델
             try:
-                label = await self.llm.classify(text, labels, hint=raw.get("hint", ""))
+                label = await self.llm.classify(text, labels, hint=raw.get("hint", ""),
+                                                default=raw.get("default"))
                 res.usage.llm_calls += 1
                 return {"label": label, "source": "llm", "_detail": f"{label} (모델)"}
             except LLMError as e:

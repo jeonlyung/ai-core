@@ -80,8 +80,8 @@ NODOC = "그 부분은 아직 안내 자료가 없어요"
 def test_missing_answer_uses_fixed_message_without_llm(dangdang_docs, monkeypatch):
     from app import llm
 
-    async def say_missing(self, text, labels, hint=""):
-        return "no"
+    async def say_missing(self, text, labels, hint="", default=None):
+        return "no" if "no" in labels else labels[0]   # 확인 단계만 '자료 없음', 나머지 분류는 첫 보기
     monkeypatch.setattr(llm.LLMClient, "classify", say_missing)
     r = client.post("/v1/chat", json={"question": "포인트 적립은요?", "workflow": "dangdang_chat"}, headers=SERVICE)
     body = r.json()
@@ -133,3 +133,20 @@ def test_followup_merges_previous_question(dangdang_docs):
     r2 = client.post("/v1/chat", json={"question": "포인트 적립은요?", "workflow": "dangdang_chat", "history": hist},
                      headers=SERVICE)
     assert {s["id"]: s["status"] for s in r2.json()["steps"]}["prev_q"] == "skipped"
+
+
+def test_unparseable_model_answer_falls_back_to_default(monkeypatch):
+    """모델이 보기에 없는 말을 해도 워크플로우의 default 로 간다 (마지막 보기 'chitchat' 으로 새면 검색 없이 지어낸다)."""
+    import asyncio
+    from app import llm
+    from app.config import settings
+
+    async def garbage(self, messages, **kw):
+        return llm.LLMResult("글쎄요 잘 모르겠어요", "fake")
+    monkeypatch.setattr(settings, "llm_mode", "openai")
+    monkeypatch.setattr(llm.LLMClient, "chat", garbage)
+    c = llm.LLMClient()
+    labels = ["ask", "pet", "chitchat"]
+    assert asyncio.run(c.classify("포인트는요", labels, default="ask")) == "ask"
+    assert asyncio.run(c.classify("포인트는요", labels)) == "chitchat"          # default 없으면 예전 동작
+    assert asyncio.run(c.classify("포인트는요", labels, default="nope")) == "chitchat"   # 보기에 없는 default 는 무시

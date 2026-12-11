@@ -143,8 +143,11 @@ class LLMClient:
             self.breaker.record(False)
             raise LLMError(f"{type(e).__name__}: {e}") from e
 
-    async def classify(self, text: str, labels: list[str], *, hint: str = "") -> str:
-        """라벨 중 하나를 고른다. 분류는 작은 모델로 보내 GPU 부담을 줄인다."""
+    async def classify(self, text: str, labels: list[str], *, hint: str = "", default: str | None = None) -> str:
+        """라벨 중 하나를 고른다. 분류는 작은 모델로 보내 GPU 부담을 줄인다.
+
+        모델이 보기에 없는 말을 하면 default(워크플로우가 정한 안전한 값)로 간다. 없으면 마지막 라벨.
+        """
         if settings.llm_mode == "mock":
             return _mock_choose(text, labels)
         sys_ = (
@@ -160,7 +163,7 @@ class LLMClient:
         for lb in labels:
             if lb.lower() in guess:
                 return lb
-        return labels[-1]
+        return default if default in labels else labels[-1]
 
     # ------------------------------------------------------------------
     # 운영
