@@ -68,12 +68,23 @@ class ChatResponse(BaseModel):
     latency_ms: float = 0.0
     model: str = ""
     prompt_versions: list[str] = []
+    blocked: bool = False  # 입출력 정책(guard)에 막혀 정해진 안내문으로 답했는지
+    policy: list[dict[str, Any]] = []  # 걸린 정책 [{rule_id, name, stage, action}]
 
 
 class FeedbackRequest(BaseModel):
-    request_id: str
+    request_id: str = Field(max_length=64)
     score: int = Field(ge=-1, le=1)
-    comment: str = ""
+    comment: str = Field(default="", max_length=1000)
+
+
+class PredictRequest(BaseModel):
+    features: dict[str, Any] = Field(default_factory=dict)
+    version: str | None = Field(default=None, max_length=30)  # 비우면 적용 버전
+
+
+class ActualRequest(BaseModel):
+    actual: float
 
 
 class ListingDraftRequest(BaseModel):

@@ -1,7 +1,7 @@
-# SSO 대신 쓰는 mock 사용자. Authorization: Bearer <토큰>
+# 계정 토큰 사용자 (auth_mode=token|both). Authorization: Bearer <토큰>
+# SSO(auth_mode=jwt|both)로 들어오는 사용자는 여기 없어도 되고, JWT 의 역할 클레임이 아래 roles 중 하나로 매핑된다.
 # 토큰 값은 저장소에 두지 않는다. token_env 가 가리키는 환경변수(로컬: git-workspace/value.env)에서 읽고,
 # 값이 비어 있으면 그 계정은 로그인할 수 없다. 새 토큰: openssl rand -hex 24
-# 실제로는 여기가 SSO/JWT 검증 + 조직 권한 조회 자리다.
 #
 # 역할마다 세 가지를 통제한다.
 #   kbs       : 검색을 허용할 지식베이스 (RAG 제품에 권한 필터가 없어도 여기서 막힌다)
@@ -17,9 +17,14 @@ roles:
     tools: [search_documents, now, calculator]
     workflows: [rag_qa, summarize]
   analyst:
-    kbs: [kb_public, kb_ops, kb_hr]
-    tools: [search_documents, now, calculator, http_call]
-    workflows: [rag_qa, summarize, agent_qa, doc_report]
+    kbs: [kb_public, kb_ops, kb_hr, kb_review]
+    tools: [search_documents, now, calculator, http_call, ml_predict]
+    workflows: [rag_qa, summarize, agent_qa, doc_report, debt_review]
+  # 심사 담당 (SSO 에서 이 역할로 들어오는 사용자용 예시)
+  reviewer:
+    kbs: [kb_public, kb_review]
+    tools: [search_documents, now, ml_predict]
+    workflows: [rag_qa, debt_review]
   # 업무 시스템이 서버끼리 부를 때 쓰는 계정 (예: 댕댕이월드 중고장터 AI 글쓰기)
   service:
     kbs: [kb_dangdang]
@@ -58,4 +63,4 @@ users:
     token_env: AI_CORE_API_KEY   # 댕댕이월드(Spring)와 같은 value.env 값을 같이 쓴다
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
-all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang]
+all_kbs: [kb_public, kb_ops, kb_hr, kb_review, kb_restricted, kb_dangdang]

@@ -70,6 +70,42 @@ class Settings(BaseSettings):
     http_allowlist: list[str] = ["http://localhost", "https://api.example.com"]
     http_tool_timeout: float = 10.0
 
+    # 인증 방식: token(users.yaml 토큰) | jwt(SSO 발급 토큰) | both
+    auth_mode: str = "token"
+    jwt_secret: str = ""              # HS256 공유키 (비밀값 → value.env / k8s Secret)
+    jwt_public_key: str = ""          # RS256/ES256 공개키 PEM (SSO 서버 공개키)
+    jwt_algorithms: list[str] = ["HS256", "RS256"]
+    jwt_issuer: str = ""              # 비우면 검사 안 함
+    jwt_audience: str = ""
+    jwt_role_claim: str = "role"      # 역할이 들어 있는 클레임 (문자열 또는 목록)
+    # SSO 의 역할/그룹 이름 → users.yaml 역할 (없으면 같은 이름을 그대로 찾는다)
+    jwt_role_map: dict[str, str] = {}
+
+    # 저장 데이터 암호화: 32바이트 키(base64). 비우면 평문 저장 (개발용)
+    data_key: str = ""
+
+    # 사용량 제한 (0 이면 끔). 역할별로 다르게: {"viewer": 20}
+    rate_per_minute: int = 60
+    # service 계정은 연계 시스템 하나가 여러 사용자를 대신해 부르므로 넉넉하게
+    rate_per_minute_by_role: dict[str, int] = {"service": 600}
+    daily_token_quota: int = 0
+    daily_token_quota_by_role: dict[str, int] = {}
+
+    # 이력 보관 기간 (일). 0 이면 지우지 않음
+    retention_days_audit: int = 365
+    retention_days_memory: int = 30
+
+    # 알림 기준 (운영 대시보드 · /admin/api/alerts)
+    alert_window_min: int = 60
+    alert_degraded_rate: float = 0.2
+    alert_p95_ms: float = 15000
+    alert_negative_rate: float = 0.3
+    alert_webhook_url: str = ""       # 설정하면 알림을 이 주소로 POST (http_allowlist 안이어야 함)
+
+    # --- 업무 규칙 · ML ----------------------------------------------------
+    rules_dir: Path = ROOT / "app" / "rules"
+    ml_timeout: float = 10.0
+
     # --- 이미지 → 글 초안 (판매글 등) ----------------------------------------
     draft_max_images: int = 4
     draft_max_image_bytes: int = 4_000_000  # base64 를 풀었을 때 한 장 크기

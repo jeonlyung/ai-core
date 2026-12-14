@@ -46,22 +46,32 @@ class PermissionError_(Exception):
 
 
 @lru_cache
+def _users_file() -> dict:
+    return yaml.safe_load(settings.users_file.read_text(encoding="utf-8"))
+
+
+def _make_user(uid: str, name: str, dept: str, role: str) -> User:
+    raw = _users_file()
+    r = raw["roles"][role]
+    kbs = list(raw.get("all_kbs", [])) if "*" in r["kbs"] else list(r["kbs"])
+    return User(id=uid, name=name, dept=dept, role=role,
+                kbs=kbs, tools=list(r["tools"]), workflows=list(r["workflows"]))
+
+
+def roles() -> list[str]:
+    return list(_users_file()["roles"])
+
+
+@lru_cache
 def _all_users() -> list[tuple[str | None, User]]:
     """(토큰, 사용자) 목록. 토큰은 users.yaml 이 아니라 token_env 가 가리키는 환경변수에서 읽는다.
 
     환경변수가 비어 있으면 토큰은 None → 그 계정으로는 로그인할 수 없다 (실수로 빈 토큰이 통하지 않게).
     """
-    raw = yaml.safe_load(settings.users_file.read_text(encoding="utf-8"))
-    roles, all_kbs = raw["roles"], raw.get("all_kbs", [])
     out: list[tuple[str | None, User]] = []
-    for u in raw["users"]:
-        r = roles[u["role"]]
-        kbs = list(all_kbs) if "*" in r["kbs"] else list(r["kbs"])
+    for u in _users_file()["users"]:
         token = (os.environ.get(u["token_env"]) or "").strip() or None
-        out.append((token, User(
-            id=u["id"], name=u["name"], dept=u["dept"], role=u["role"],
-            kbs=kbs, tools=list(r["tools"]), workflows=list(r["workflows"]),
-        )))
+        out.append((token, _make_user(u["id"], u["name"], u["dept"], u["role"])))
     return out
 
 
@@ -77,13 +87,59 @@ def users_by_id() -> dict[str, User]:
 
 
 def authenticate(authorization: str | None) -> User:
+    """Authorization: Bearer <토큰>.
+
+    auth_mode
+      token : users.yaml 계정 토큰 (서버 간 연계·개발)
+      jwt   : SSO 가 발급한 JWT 만 (서명·만료·발급자·대상 검증 후 역할 매핑)
+      both  : 둘 다 받는다 (SSO 사용자 + 연계 시스템 토큰)
+    """
     if not authorization:
         raise AuthError("Authorization 헤더가 없습니다")
     token = authorization.removeprefix("Bearer ").strip()
-    user = _user_table().get(token)
-    if user is None:
-        raise AuthError("알 수 없는 토큰입니다")
-    return user
+    mode = settings.auth_mode
+    if mode in ("token", "both"):
+        user = _user_table().get(token)
+        if user is not None:
+            return user
+    if mode in ("jwt", "both") and token.count(".") == 2:
+        return _from_jwt(token)
+    raise AuthError("알 수 없는 토큰입니다")
+
+
+def _from_jwt(token: str) -> User:
+    import jwt  # PyJWT
+
+    try:
+        alg = jwt.get_unverified_header(token).get("alg", "")
+    except jwt.PyJWTError as e:
+        raise AuthError("JWT 형식이 아닙니다") from e
+    if alg not in settings.jwt_algorithms or alg == "none":
+        raise AuthError(f"허용하지 않은 서명 방식입니다: {alg}")
+    key = settings.jwt_secret if alg.startswith("HS") else settings.jwt_public_key
+    if not key:
+        raise AuthError("SSO 검증 키가 설정되지 않았습니다")
+    opts = {"require": ["exp", "sub"]}
+    try:
+        claims = jwt.decode(
+            token, key, algorithms=[alg], options=opts,
+            issuer=settings.jwt_issuer or None, audience=settings.jwt_audience or None,
+            leeway=30,
+        )
+    except jwt.ExpiredSignatureError as e:
+        raise AuthError("토큰이 만료되었습니다") from e
+    except jwt.PyJWTError as e:
+        raise AuthError(f"토큰 검증 실패: {type(e).__name__}") from e
+
+    raw_roles = claims.get(settings.jwt_role_claim)
+    candidates = [raw_roles] if isinstance(raw_roles, str) else list(raw_roles or [])
+    known = roles()
+    role = next((settings.jwt_role_map.get(c, c) for c in candidates
+                 if settings.jwt_role_map.get(c, c) in known), None)
+    if role is None:
+        raise AuthError("AI 서비스 사용 권한(역할)이 없는 사용자입니다")
+    return _make_user(str(claims["sub"]), str(claims.get("name") or claims["sub"]),
+                      str(claims.get("dept") or ""), role)
 
 
 def allowed_kbs(user: User) -> list[str]:
