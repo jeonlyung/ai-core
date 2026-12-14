@@ -54,7 +54,7 @@ def test_pii_is_masked_in_response_and_log():
     body = r.json()
     assert "RRN" in body["masked"]
     assert "780101-1234567" not in body["answer"]
-    logs = client.get("/admin/api/logs?limit=20", headers=ADMIN).json()
+    logs = client.get("/admin/api/logs?limit=20", headers=ADMIN).json()["rows"]
     row = next(x for x in logs if x["request_id"] == body["request_id"])
     assert "780101-1234567" not in row["question"]  # 이력에도 원문을 남기지 않는다
 

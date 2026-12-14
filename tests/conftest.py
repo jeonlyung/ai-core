@@ -5,6 +5,7 @@
 """
 
 import os
+import tempfile
 
 os.environ["AICORE_SECRETS_FILE"] = os.path.join(os.path.dirname(__file__), "_no_secrets_file")
 # 기존 테스트는 샘플 사내 규정 문서 기준. 댕댕이월드 문서(data/docs)는 test_chatbot 에서 따로 본다
@@ -18,3 +19,6 @@ os.environ.update({
     "AICORE_TOKEN_ADMIN": "admin-token",
     "AI_CORE_API_KEY": "dangdang-service-token",
 })
+
+# 테스트는 저장소의 var/aicore.sqlite 가 아니라 매번 새 임시 DB 를 쓴다 (관리자 변경이 개발 DB 에 남지 않게)
+os.environ["AICORE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="aicore-test-"), "aicore.sqlite")
