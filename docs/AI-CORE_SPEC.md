@@ -12,12 +12,12 @@
 | 하지 않는 것 | 모델 학습·서빙(→ vLLM / ai-serving), 문서 색인 제품(→ 외부 RAG 솔루션) |
 | 언어 | Python 3.14 (3.11 이상이면 동작) |
 | 웹 프레임워크 | FastAPI (ASGI) + Uvicorn |
-| 저장소(DB) | SQLite (표준 라이브러리 `sqlite3`) — 사용 이력·대화 메모리·피드백 |
+| 저장소(DB) | SQLite (표준 라이브러리 `sqlite3`) — 사용 이력·대화 메모리·피드백·관리자 변경 |
 | 설정 | pydantic-settings |
 | 기본 실행 모드 | `LLM_MODE=mock`, `RAG_MODE=mock` → GPU·외부 제품 없이 전체 흐름 동작 |
 | 로컬 모델 | Ollama + `gemma3:4b` |
 | 기본 포트 | 8010 (8000 은 ai-serving 자리라 피함, `PORT=… ./run.sh` 로 변경) |
-| 규모 | 파이썬 약 2,900줄 · 테스트 51개 · 품질 측정 13케이스 |
+| 규모 | 테스트 103개 · 품질 측정 23케이스 (golden 13 · 챗봇 10) |
 
 ```
                  ┌──────────── ai-core 가 맡는 영역 ────────────┐
@@ -40,6 +40,8 @@
 | python-dotenv | 1.2.4 | ≥ 1.0 | 외부 설정 파일 읽기 |
 | httpx | 0.28.1 | ≥ 0.27 | LLM 서버·외부 RAG·업무 API 호출(비동기) |
 | PyYAML | 6.0.4 | ≥ 6.0 | 워크플로우·프롬프트·사용자 정의 파일 |
+| cryptography | 51.0.1 | ≥ 43 | 저장 데이터 암호화 (AES-256-GCM), RS256 서명 검증 |
+| PyJWT | 2.15.1 | ≥ 2.9 | SSO 토큰(JWT) 검증 |
 | pytest | 9.2.0 | ≥ 8.0 | 테스트 |
 | pytest-asyncio | 1.5.0 | ≥ 0.23 | 비동기 테스트 (`asyncio_mode = auto`) |
 
@@ -52,7 +54,16 @@
 ```
 ai-core/
 ├─ app/                       애플리케이션
-│  ├─ main.py                 API 게이트웨이 (모든 엔드포인트)
+│  ├─ main.py                 API 게이트웨이 (업무용 /v1 엔드포인트)
+│  ├─ admin_api.py            관리자 API (/admin/api)
+│  ├─ deps.py                 인증 · 관리자 확인 공통
+│  ├─ routing.py              용도별 모델 지정 (LLM 버전관리)
+│  ├─ evaluation.py           응답 품질 평가 실행기
+│  ├─ rules.py                업무 규칙 엔진 (입출력 정책 · 판단 규칙)
+│  ├─ ml.py                   예측 모델 연계 (등록·버전·검증·호출·정확도)
+│  ├─ crypto.py               저장 데이터 암호화
+│  ├─ limits.py               사용량 제한 (분당 요청 · 하루 토큰)
+│  ├─ alerts.py               운영 알림
 │  ├─ config.py               설정
 │  ├─ security.py             인증 · 권한 · 개인정보 비식별/마스킹
 │  ├─ workflow.py             워크플로우 엔진 (YAML 실행기)
@@ -61,18 +72,22 @@ ai-core/
 │  ├─ tools.py                도구 레지스트리 (검색·HTTP·계산기·시각)
 │  ├─ prompts.py              프롬프트 버전관리
 │  ├─ drafts.py               사진 → 판매글 초안 (이미지 모델)
-│  ├─ store.py                SQLite: 이력·메모리·피드백
+│  ├─ store.py                SQLite: 이력·메모리·피드백·프롬프트 버전·변경 이력·평가 기록
 │  ├─ schemas.py              API 입출력 모델
-│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot)
-│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat)
+│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot · review)
+│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat · debt_review)
+│  ├─ rules/*.yaml            기본 규칙 (guard: 입출력 정책 · debt_review: 심사 1차 분류 예시)
+│  ├─ ml_models.yaml          예측 모델 등록부 (recovery_rate 예시)
 │  └─ static/admin.html       운영 콘솔 (단일 HTML)
 ├─ data/
 │  ├─ docs/*.md               댕댕이월드 지식 문서 (FAQ 5건 + 반려견 상식, kb_dangdang)
-│  ├─ samples/docs/*.md       샘플 사내 규정 6건 (테스트·품질 측정용)
+│  ├─ samples/docs/*.md       샘플 사내 규정 7건 (테스트·품질 측정용, 채무조정 심사 기준 예시 포함)
 │  └─ users.yaml              mock 사용자·역할·권한
-├─ eval/golden.yaml           품질 측정 질문셋 13건
-├─ scripts/eval.py            품질 측정 실행기
-├─ tests/                     테스트 (conftest · api · core · drafts)
+├─ eval/*.yaml                품질 측정 질문셋 (golden 13건 · dangdang_chat 10건)
+├─ scripts/eval.py            품질 측정 실행기 (CLI)
+├─ k8s/*.yaml                 k8s 배포 (ollama · ai-core + PVC)
+├─ docs/                      기술 명세 · RFP 요건 대응표
+├─ tests/                     테스트 (conftest · api · admin · platform · core · chatbot · drafts)
 ├─ var/aicore.sqlite          실행 중 생성되는 DB (git 제외)
 └─ requirements.txt · pytest.ini · run.sh · README.md
 ```
@@ -153,9 +168,12 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `calculator` | 수식 계산 | `ast` 로 사칙연산만 허용 (eval 미사용) |
 | `now` | 현재 시각 | — |
 
-### 4.8 `app/prompts.py` — 프롬프트 버전관리 (91줄)
-- `app/prompts/*.yaml` 에 버전(v1, v2 …)별 system/user 템플릿, `active` 로 사용 버전 지정.
-- `{{변수}}` 치환. 운영 콘솔에서 활성 버전 교체 가능 → 응답·이력에 `프롬프트@버전` 기록.
+### 4.8 `app/prompts.py` — 프롬프트 버전관리
+- `app/prompts/*.yaml` = 배포에 들어가는 **기본 버전**(읽기 전용). 관리자가 콘솔에서 만든 버전은 DB(`prompt_version`)에 쌓인다.
+- 적용 버전 = 관리자 지정(DB) > YAML `active`. 재배포 없이 바꾸고 되돌릴 수 있고, 바꾼 이력은 `change_log` 에 남는다.
+- 새 버전 저장 시 `{{변수}}` 누락·추가 경고, 버전 간 diff, 적용 전 시험 실행 지원.
+- 품질 평가 때는 `pinned()` 로 **그 실행만** 다른 버전을 쓴다 (적용 버전은 안 바뀜).
+- 응답·이력에 `프롬프트/버전` 기록.
 
 | 프롬프트 | 용도 |
 |---|---|
@@ -180,12 +198,76 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `audit_log` | 요청별 이력: 사용자·역할·워크플로우·질문(마스킹)·답변·근거·마스킹 종류·스텝·프롬프트 버전·모델·폴백 여부·토큰·지연 |
 | `memory` | 세션별 대화 기록 (최근 `memory_turns` 턴을 다음 질문에 사용) |
 | `feedback` | 응답 평가 (-1 / 0 / 1 + 코멘트) |
+| `prompt_version` | 관리자가 만든 프롬프트 버전 (작성자·메모·시각) |
+| `setting_override` | 관리자 지정 값 (적용 프롬프트 버전 `prompt.active.*`, 용도별 모델 `model.*`) |
+| `change_log` | 변경 이력: 프롬프트 생성·적용, 모델 변경, 평가 실행, 학습 데이터·CSV 내보내기, 재색인 |
+| `eval_run` | 품질 평가 실행 결과 (질문셋·바꾼 버전·통과 수·케이스별 결과) |
+| `rule_def` · `rule_hit` | 관리자가 고친 규칙(버전) · 규칙 적중 기록 |
+| `ml_model` · `ml_version` · `ml_prediction` | 관리자가 등록한 모델·버전 · 예측 호출 이력(+실제값) |
+
+암호화 키가 있으면 질문·답변·메모리·피드백 의견·ML 입력값은 암호화해 저장한다. 보관 기간(`retention_days_*`)이 지난 이력은 하루 한 번 지운다.
+
+k8s 에서는 `/app/var` 를 PVC(`ai-core-data`)에 두어 파드를 다시 띄워도 남는다.
 
 ### 4.11 `app/schemas.py` — API 모델 (91줄)
 `ChatRequest` / `ChatResponse` · `RunRequest` · `FeedbackRequest` · `ListingDraftRequest` / `ListingDraftResponse` · `Citation` · `StepTrace` · `Usage`
 
-### 4.12 `app/static/admin.html` — 운영 콘솔
-탭: **질의**(스텝 추적·근거 표시) · **사용 이력** · **프롬프트**(버전 비교·교체) · **워크플로우**(YAML 보기) · **지식베이스**(문서 수·재적재). 상단에 토큰을 입력해 사용 (탭 세션에만 보관).
+### 4.12 `app/routing.py` — 용도별 모델 (LLM 버전관리)
+용도(답변·분류·요약·사진·장애 대체)마다 쓸 모델. 기본값은 설정, 관리자가 콘솔에서 바꾸면 DB 값 우선. 실제 엔진에 없는 모델은 막고(강제 가능), 바꾼 이력을 남긴다.
+
+### 4.13 `app/evaluation.py` · `eval/*.yaml` — 응답 품질 평가
+질문셋(`golden`: 사내 규정, `dangdang_chat`: 챗봇)을 돌려 근거 문서·필수 문구·금지 문구·마스킹·스텝 결과를 체크. 콘솔과 `scripts/eval.py` 가 같은 코드를 쓴다.
+
+### 4.14 `app/admin_api.py` · `app/deps.py` — 관리자 API
+`/admin/api/*` 전부 admin 역할만. 대시보드 · 사용 이력(검색·상세·CSV) · 품질 · 프롬프트 · 모델 · 평가 · 학습 데이터(JSONL) · 변경 이력 · 재색인.
+CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
+
+### 4.15 `app/rules.py` · `app/rules/*.yaml` — 업무 규칙 엔진
+| 종류 | 적용 위치 | 내용 |
+|---|---|---|
+| guard (입출력 정책) | 게이트웨이, 모든 요청 | `input`(모델에 넣기 전) / `output`(돌려주기 전). 키워드·정규식으로 찾아 `block` 거절 · `mask` 가림 · `append` 문구 덧붙임 · `warn` 기록 |
+| decision (판단 규칙) | 워크플로우 `type: rule` 스텝 | ruleset 단위. `{field, op, value}` 조건(all/any), 우선순위 순으로 처음 걸린 규칙이 결론, 걸린 규칙은 모두 사유 |
+
+배포 YAML 이 기본값, 콘솔에서 고친 규칙은 DB(버전 증가) 우선. 켜고 끄기·숨김·기본값 복귀·시험 실행, 적중은 `rule_hit` 와 이력 상세에 남는다.
+기본 정책: 프롬프트 조작 차단, 외부 반출 표현 기록, 내부 IP 가림, 단정 표현 기록, 심사 결과 책임 한계 문구.
+
+### 4.16 `app/ml.py` · `app/ml_models.yaml` — 예측 모델 연계
+- 모델 = 이름 + 입력 항목(Feature: 타입·범위·필수) + 버전들. 버전은 `builtin`(내장 예시 산식) 또는 `http`(사내 ML 서버, 허용목록 주소만).
+- 입력값을 검사하고 호출, 결과·지연·실패를 `ml_prediction` 에 남긴다. 나중에 실제값을 붙이면 버전별 MAE 를 계산한다.
+- 적용 버전은 콘솔에서 바꾼다 (재배포 없음, 이력 남음). 워크플로우는 `ml_predict` 도구로, 업무 시스템은 `/v1/ml/{model}/predict` 로 부른다.
+- `recovery_rate` v1 은 **예시 산식**이다. 실제 모델이 준비되면 http 버전을 등록하고 적용만 바꾸면 된다.
+
+### 4.17 보안 — `security.py` · `crypto.py` · `limits.py`
+| 기능 | 내용 |
+|---|---|
+| SSO(JWT) | `auth_mode` = token / jwt / both. HS256(공유키)·RS256(공개키), 만료·발급자·대상 검사, `none` 거부. 역할 클레임을 `users.yaml` 역할로 매핑 (`jwt_role_map`) |
+| 저장 암호화 | AES-256-GCM 컬럼 암호화. 키가 없으면 평문(개발용), 켜기 전 평문 데이터도 그대로 읽힘. 암호화 중에도 이력 검색어 검색 가능 |
+| 사용량 제한 | 사용자별 분당 요청 · 하루 토큰, 역할별 다르게. 넘으면 429 + Retry-After |
+| 보관 기간 | 이력·피드백·규칙 적중·예측 이력 / 대화 메모리 각각 일수 지정, 하루 한 번 자동 정리 + 콘솔에서 즉시 |
+| 보안 헤더 | nosniff · X-Frame-Options DENY · Referrer-Policy, 콘솔에는 CSP · no-store |
+
+비밀값(JWT 키, 암호화 키, 토큰)은 저장소가 아니라 value.env / k8s Secret 에 둔다.
+
+### 4.18 `app/alerts.py` — 운영 알림
+최근 N분 지표로 판단: LLM 브레이커 열림·엔진 연결 끊김(심각), 폴백 비율·p95 응답 시간·👎 비율·예측 실패율·정책 차단 급증(주의).
+콘솔 대시보드 · `/admin/api/alerts` · `/metrics`(`aicore_alerts_active`) 에 나오고, 웹훅 주소가 있으면 5분마다 새 알림을 보낸다(같은 알림 30분 간격).
+
+### 4.19 `app/static/admin.html` — 운영 콘솔
+| 탭 | 기능 |
+|---|---|
+| 질의 | 스트리밍 응답, 스텝 추적, 근거, 👍/👎 + 의견 |
+| 대시보드 | 알림, 최근 N분 지표, 요청 수·응답 시간·폴백·만족도, 프롬프트×모델별 품질, 최근 변경 |
+| 사용 이력 | 사용자·워크플로우·기간·검색어·프롬프트 버전·평가·폴백 필터, 상세, CSV |
+| 프롬프트 | 버전 목록(기본/관리자 작성), 내용, 비교(diff), 새 버전 작성, 시험 실행, 적용, 이력 |
+| 모델 | 엔진 연결 상태·올라간 모델, 용도별 모델 변경·기본값 복귀, 이력 |
+| 품질 평가 | 질문셋 실행(이번 실행만 버전 바꾸기), 실행 기록·케이스별 결과, 👎 응답 모아보기 |
+| 업무 규칙 | 규칙 목록(출처·버전·30일 적중), JSON 편집·켜고 끄기·삭제·기본값 복귀, 시험, 최근 적중 |
+| ML 모델 | 버전별 호출·실패율·지연·MAE, 버전 등록(서버 주소)·적용, 시험 예측, 예측 이력, 새 모델 등록 |
+| 학습 데이터 | 👍 받은 질문·답변 미리보기, JSONL 내려받기 (파인튜닝용) |
+| 보안·운영 | 인증 방식·SSO·암호화·사용량 제한·보관 기간·허용 주소 상태, 알림, 보관 기간 즉시 정리 |
+| 워크플로우 · 지식베이스 · 변경 이력 | YAML 보기, 재색인, 관리자 변경 전체 기록 |
+
+상단에 토큰을 입력해 사용 (탭 세션에만 보관). 화면의 모든 값은 HTML 이스케이프해서 그린다.
 
 ---
 
@@ -197,6 +279,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `summarize` | retrieve → transform → llm | 받은 글 또는 검색 결과 요약 (글을 주면 검색은 건너뜀) |
 | `agent_qa` | agent → llm | 모델이 도구를 골라 쓰는 질문 (계산·외부 조회) |
 | `doc_report` | parallel(retrieve + tool) → llm | 검색·현재시각을 동시에 돌려 정해진 목차로 보고서 초안 |
+| `debt_review` | rule(심사 규칙) → parallel(ml_predict + retrieve) → llm | 채무조정 심사 지원: 규칙으로 1차 분류, 회수율 예측, 기준 검색, 심사자용 설명 + 책임 한계 문구 |
 | `dangdang_chat` | classify(분류) → classify(이어지는 질문) → retrieve → classify(답이 있나, 모델) → transform(자료 없음) / llm | 댕댕이월드 챗봇. 건강 질문은 확인을 건너뛰고 항상 병원 안내 포함 답변 |
 
 ---
@@ -209,6 +292,8 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | POST | `/v1/chat/stream` | 〃 | 같은 요청, SSE 로 스텝·토큰 실시간 |
 | POST | `/v1/workflows/{name}/run` | 〃 | 워크플로우 직접 실행 |
 | POST | `/v1/drafts/listing` | `listing_draft` | 사진 → 판매글 초안 |
+| POST | `/v1/ml/{model}/predict` | 도구 `ml_predict` | 예측 모델 호출 |
+| POST | `/v1/ml/predictions/{id}/actual` | 도구 `ml_predict` | 확정된 실제값 등록 (정확도 추적) |
 | GET | `/v1/workflows` · `/v1/tools` · `/v1/me` | 로그인 | 내가 쓸 수 있는 것 |
 | POST | `/v1/feedback` | 로그인 | 응답 평가 |
 | DELETE | `/v1/sessions/{id}/memory` | 로그인 | 대화 메모리 초기화 |
@@ -226,11 +311,12 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 |---|---|---|---|
 | viewer (김열람) | public | 검색·시각 | rag_qa |
 | member (이실무) | public·ops | + 계산기 | + summarize |
-| analyst (박분석) | public·ops·hr | + http_call | + agent_qa·doc_report |
+| analyst (박분석) | public·ops·hr·review | + http_call·ml_predict | + agent_qa·doc_report·debt_review |
+| reviewer (SSO 예시) | public·review | 검색·시각·ml_predict | rag_qa·debt_review |
 | admin (최관리) | 전체 | 전체 | 전체 + 운영 콘솔 |
 | service (댕댕이월드) | kb_dangdang | 검색 | listing_draft · dangdang_chat |
 
-실서비스에서는 이 파일 자리가 SSO/JWT 검증 + 조직 권한 조회로 바뀐다.
+SSO 를 켜면(`auth_mode=jwt|both`) 사용자는 이 파일에 없어도 되고, JWT 의 역할이 위 역할 중 하나로 매핑된다. 업무 요청(`/v1/chat` 등)에는 사용량 제한이 걸린다.
 
 ---
 
@@ -239,9 +325,10 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 ```bash
 ./run.sh                                   # 가상환경 생성 + 설치 + 8010 포트 실행
 PORT=8020 ./run.sh                         # 포트 변경
-.venv/bin/python -m pytest -q              # 테스트 51개
+.venv/bin/python -m pytest -q              # 테스트 68개
 .venv/bin/python -m scripts.eval           # 골든 질문셋 13케이스 품질 측정
 .venv/bin/python -m scripts.eval -v --prompt answer=v1   # 프롬프트 버전 비교
+.venv/bin/python -m scripts.eval --set dangdang_chat     # 챗봇 질문셋 (실제 모델로)
 ```
 
 | 테스트 파일 | 내용 |
@@ -250,7 +337,9 @@ PORT=8020 ./run.sh                         # 포트 변경
 | `test_core.py` | 비식별·마스킹, 지식베이스 권한, 도구 권한·허용목록, 워크플로우 조건 |
 | `test_chatbot.py` | 챗봇: 문서 6종 검색 정확도, 잡담·건강·자료 없음 분기, 이어지는 질문, 호출 측 이력, 권한 |
 | `test_drafts.py` | 판매글 초안: 권한, 이미지 검사, 개인정보 마스킹, 모델 출력 재검사, 장애 폴백 |
-| `conftest.py` | 테스트용 고정 토큰 · mock 모드 (개발 PC 설정과 무관하게) |
+| `test_platform.py` | 입출력 정책 차단·가림·덧붙임, 규칙 저장·버전·숨김·복귀·검증, 판단 규칙, ML 예측·검증·권한·버전·허용목록·MAE, 심사 워크플로우, JWT(역할 매핑·만료·발급자·위조·none), 저장 암호화, 사용량 제한, 보관 기간, 보안 헤더, 알림·지표 |
+| `test_admin.py` | 관리자 권한, 프롬프트 생성·비교·시험·적용·유지, 평가 시 버전 고정, 모델 라우팅, 이력 검색·CSV·수식 주입 방지, 학습 데이터(👍만) |
+| `conftest.py` | 테스트용 고정 토큰 · mock 모드 · 매번 새 임시 DB |
 
 ---
 

@@ -1,6 +1,6 @@
 # AI Core — LLM 게이트웨이 & 워크플로우 엔진
 
-업무 시스템과 AI(LLM · RAG) 사이에서 **인증·권한·개인정보 마스킹·이력·처리 순서**를 맡는 중계 계층.
+업무 시스템과 AI(LLM · RAG · 예측 모델) 사이에서 **인증·권한·개인정보 마스킹·업무 규칙·이력·처리 순서**를 맡는 중계 계층.
 모델 서빙과 문서 검색 제품은 설정값으로 갈아 끼운다.
 
 ```
@@ -9,8 +9,16 @@
             마스킹·이력       조건·병렬·에이전트    업무 API 호출
 ```
 
-**스택**: Python 3.14 · FastAPI · Uvicorn · Pydantic · httpx · SQLite
+**스택**: Python 3.14 · FastAPI · Uvicorn · Pydantic · httpx · SQLite · cryptography · PyJWT
 **상세 명세**: [docs/AI-CORE_SPEC.md](docs/AI-CORE_SPEC.md) (파일별 기능 · 워크플로우 · 권한)
+**RFP 대응표**: [docs/RFP_MAPPING.md](docs/RFP_MAPPING.md)
+
+## 주요 기능
+
+- 운영 콘솔(`/admin`): 프롬프트·LLM 버전관리, 사용 이력, 응답 품질 평가, 학습 데이터, 업무 규칙, ML 모델, 보안·알림
+- 업무 규칙: 입출력 정책(차단·가림·문구) + 판단 규칙(워크플로우 `rule` 스텝)
+- ML 연계: 예측 모델 등록·버전·호출·정확도 추적 (`debt_review` 심사 지원 워크플로우)
+- 보안: SSO(JWT), 저장 데이터 암호화, 사용량 제한, 보관 기간
 
 ## 실행
 
@@ -37,6 +45,7 @@ PORT=8020 ./run.sh       # 포트 변경
 | POST | `/v1/chat` · `/v1/chat/stream` | 질의응답 (SSE 스트리밍). `history` 를 보내면 서버에 대화를 저장하지 않음 |
 | POST | `/v1/workflows/{name}/run` | 워크플로우 직접 실행 |
 | POST | `/v1/drafts/listing` | 사진 → 중고거래 판매글 초안 |
+| POST | `/v1/ml/{model}/predict` | 예측 모델 호출 |
 | GET | `/v1/workflows` · `/v1/tools` · `/v1/me` | 내 권한으로 쓸 수 있는 것 |
 | POST | `/v1/feedback` | 응답 평가 |
 | GET | `/healthz` · `/readyz` · `/metrics` | 운영 |
