@@ -7,11 +7,13 @@
 <style>
   :root{
     --bg:#f6f7f9; --panel:#fff; --line:#e3e6ea; --ink:#1b1f24; --dim:#667085;
-    --accent:#2f5fd0; --warn:#b54708; --ok:#027a48; --code:#f2f4f7;
+    --accent:#2f5fd0; --warn:#b54708; --ok:#027a48; --bad:#b42318; --code:#f2f4f7;
+    --add:#e6f4ea; --del:#fdecea;
   }
   @media (prefers-color-scheme: dark){
     :root{ --bg:#14171c; --panel:#1b1f26; --line:#2b313a; --ink:#e7eaee; --dim:#98a2b3;
-           --accent:#7aa2f7; --warn:#f0a868; --ok:#6ece9a; --code:#232932; }
+           --accent:#7aa2f7; --warn:#f0a868; --ok:#6ece9a; --bad:#f97066; --code:#232932;
+           --add:#173b26; --del:#4a1d1a; }
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
@@ -19,65 +21,93 @@
   header{padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);
     display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   h1{font-size:15px;margin:0;font-weight:650}
+  h3{font-size:13.5px;margin:0 0 8px}
   .sub{color:var(--dim);font-size:12px}
   select,input,button,textarea{font:inherit;color:inherit;background:var(--panel);
     border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+  textarea{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
   button{cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
   button.primary{background:var(--accent);color:#fff;border-color:transparent}
-  nav{display:flex;gap:6px;padding:10px 20px 0}
+  button.danger{color:var(--bad)}
+  button.sm{padding:2px 8px;font-size:12px}
+  nav{display:flex;gap:4px;padding:10px 20px 0;flex-wrap:wrap}
   nav button{border-radius:7px 7px 0 0;border-bottom:none;opacity:.55}
   nav button.on{opacity:1;font-weight:600}
   main{padding:16px 20px 40px}
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
   .row{display:flex;gap:12px;flex-wrap:wrap}
-  .col{flex:1 1 360px;min-width:320px}
+  .col{flex:1 1 360px;min-width:300px}
+  .narrow{flex:0 1 300px;min-width:260px}
   .muted{color:var(--dim)}
   .tag{display:inline-block;padding:1px 7px;border-radius:99px;border:1px solid var(--line);
     font-size:11px;color:var(--dim);margin:0 4px 4px 0}
+  .tag.ok{color:var(--ok);border-color:var(--ok)} .tag.warn{color:var(--warn);border-color:var(--warn)}
+  .tag.bad{color:var(--bad);border-color:var(--bad)} .tag.on{color:#fff;background:var(--accent);border-color:var(--accent)}
   pre{background:var(--code);padding:10px;border-radius:8px;overflow:auto;font-size:12px;margin:6px 0;
     white-space:pre-wrap;word-break:break-word}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{color:var(--dim);font-weight:600}
+  th{color:var(--dim);font-weight:600;white-space:nowrap}
+  tr.click{cursor:pointer} tr.click:hover td{background:var(--code)}
   .answer{white-space:pre-wrap;min-height:110px}
-  .cite{border-left:3px solid var(--accent);padding:4px 10px;margin:6px 0;background:var(--code);
-    border-radius:0 6px 6px 0}
+  .cite{border-left:3px solid var(--accent);padding:4px 10px;margin:6px 0;background:var(--code);border-radius:0 6px 6px 0}
   .step{font-size:12px;border-bottom:1px dashed var(--line);padding:4px 0;display:flex;gap:8px}
   .step b{min-width:92px}
-  .warn{color:var(--warn)} .ok{color:var(--ok)}
-  .scroll{max-height:440px;overflow:auto}
+  .warn{color:var(--warn)} .ok{color:var(--ok)} .bad{color:var(--bad)}
+  .scroll{max-height:460px;overflow:auto}
   .chips button{font-size:12px;padding:4px 9px;border-radius:99px;margin:0 4px 6px 0}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .card .v{font-size:20px;font-weight:650} .card .k{font-size:12px;color:var(--dim)}
+  .form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+  .form input,.form select{min-width:0}
+  .diff .a{background:var(--add)} .diff .d{background:var(--del)} .diff .h{color:var(--dim)}
+  .diff div{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;padding:0 6px}
+  .item{padding:8px 0;border-bottom:1px solid var(--line)}
+  .item:last-child{border-bottom:none}
+  .msg{margin-top:8px;font-size:12.5px}
+  label.inline{display:inline-flex;gap:4px;align-items:center;font-size:12.5px}
 </style>
 </head>
 <body>
 <header>
   <h1>AI Core 콘솔</h1>
-  <span class="sub">게이트웨이 · 워크플로우 · LLM 운영</span>
+  <span class="sub">게이트웨이 · 워크플로우 · LLM 운영 관리</span>
   <span style="flex:1"></span>
   <label class="sub" for="who">토큰</label>
-  <!-- 토큰은 화면에 박아 두지 않는다. value.env 의 AICORE_TOKEN_* 값을 붙여 넣는다 (이 탭에만 기억) -->
-  <input id="who" type="password" autocomplete="off" placeholder="value.env 의 AICORE_TOKEN_ADMIN" style="width:220px">
+  <!-- 토큰은 화면에 박아 두지 않는다. 관리자 토큰을 붙여 넣는다 (이 탭에만 기억) -->
+  <input id="who" type="password" autocomplete="off" placeholder="관리자 토큰" style="width:220px">
   <span id="whoami" class="sub"></span>
   <span id="health" class="sub"></span>
 </header>
 
-<nav>
+<nav id="tabs">
   <button data-tab="chat" class="on">질의</button>
+  <button data-tab="dash">대시보드</button>
   <button data-tab="logs">사용 이력</button>
   <button data-tab="prompts">프롬프트</button>
+  <button data-tab="models">모델</button>
+  <button data-tab="rules">업무 규칙</button>
+  <button data-tab="ml">ML 모델</button>
+  <button data-tab="eval">품질 평가</button>
+  <button data-tab="ft">학습 데이터</button>
   <button data-tab="flows">워크플로우</button>
   <button data-tab="kb">지식베이스</button>
+  <button data-tab="sec">보안·운영</button>
+  <button data-tab="changes">변경 이력</button>
 </nav>
 
 <main>
+  <!-- ───────── 질의 ───────── -->
   <section id="tab-chat">
     <div class="row">
       <div class="col panel">
         <div class="chips" id="samples"></div>
-        <textarea id="q" rows="3" style="width:100%" placeholder="예) 비밀번호 규칙이 어떻게 되나요"></textarea>
+        <textarea id="q" rows="3" placeholder="질문을 입력하세요"></textarea>
         <div class="row" style="margin-top:8px;align-items:center">
           <select id="wf" style="flex:1 1 180px"></select>
-          <label class="sub"><input type="checkbox" id="stream" checked> 스트리밍</label>
+          <label class="inline sub"><input type="checkbox" id="stream" checked> 스트리밍</label>
           <button class="primary" id="send">질의</button>
           <button id="clear">대화 비우기</button>
         </div>
@@ -99,130 +129,282 @@
     </div>
   </section>
 
+  <!-- ───────── 대시보드 ───────── -->
+  <section id="tab-dash" hidden>
+    <div id="dash-alerts" style="margin-bottom:10px"></div>
+    <div class="cards" id="dash-cards"></div>
+    <div class="row">
+      <div class="col panel"><h3>프롬프트·모델별 품질</h3><div class="scroll"><table id="dash-quality"></table></div></div>
+      <div class="col panel"><h3>최근 변경</h3><div id="dash-changes"></div></div>
+    </div>
+  </section>
+
+  <!-- ───────── 사용 이력 ───────── -->
   <section id="tab-logs" hidden>
     <div class="panel">
-      <div class="row" style="align-items:center">
-        <button id="reload-logs">새로고침</button>
-        <span id="stats" class="sub"></span>
+      <div class="form">
+        <input id="lf-user" placeholder="사용자 ID" style="width:120px">
+        <select id="lf-wf"><option value="">워크플로우 전체</option></select>
+        <input id="lf-since" type="date" title="시작일"> ~ <input id="lf-until" type="date" title="종료일">
+        <input id="lf-q" placeholder="질문·답변 검색어" style="width:160px">
+        <input id="lf-prompt" placeholder="프롬프트 (예: answer/v2)" style="width:170px">
+        <select id="lf-score"><option value="">평가 전체</option><option value="1">👍 받은 것</option><option value="-1">👎 받은 것</option></select>
+        <label class="inline"><input type="checkbox" id="lf-deg"> 폴백만</label>
+        <button class="primary" id="lf-go">검색</button>
+        <button id="lf-csv">CSV 내려받기</button>
       </div>
-      <div class="scroll" style="margin-top:10px"><table id="logs"></table></div>
+      <div class="sub" id="lf-info"></div>
+      <div class="scroll" style="margin-top:6px"><table id="logs"></table></div>
+      <div class="form" style="margin-top:8px"><button id="lf-prev" class="sm">◀ 이전</button><button id="lf-next" class="sm">다음 ▶</button></div>
     </div>
+    <div class="panel" id="log-detail" style="margin-top:12px" hidden></div>
   </section>
 
+  <!-- ───────── 프롬프트 ───────── -->
   <section id="tab-prompts" hidden>
     <div class="row">
-      <div class="col panel"><div id="plist"></div></div>
-      <div class="col panel"><pre id="pbody" class="scroll">프롬프트를 고르세요</pre></div>
+      <div class="narrow panel"><h3>프롬프트</h3><div id="plist"></div></div>
+      <div class="col panel" id="pview"><span class="muted">왼쪽에서 프롬프트를 고르세요</span></div>
     </div>
   </section>
 
+  <!-- ───────── 모델 ───────── -->
+  <section id="tab-models" hidden>
+    <div class="row">
+      <div class="col panel">
+        <h3>용도별 모델 (라우팅)</h3>
+        <div class="sub" id="m-engine"></div>
+        <table id="m-routes" style="margin-top:8px"></table>
+        <div class="msg" id="m-msg"></div>
+      </div>
+      <div class="narrow panel"><h3>변경 이력</h3><div id="m-history"></div></div>
+    </div>
+  </section>
+
+  <!-- ───────── 업무 규칙 ───────── -->
+  <section id="tab-rules" hidden>
+    <div class="row">
+      <div class="col panel">
+        <div class="form">
+          <select id="r-kind"><option value="">전체</option><option value="guard">입출력 정책</option><option value="decision">판단 규칙</option></select>
+          <button id="r-new-guard">+ 입출력 정책</button><button id="r-new-dec">+ 판단 규칙</button>
+        </div>
+        <div class="sub">입출력 정책은 모든 요청에 적용(차단·가림·덧붙임·기록), 판단 규칙은 워크플로우의 <code>rule</code> 스텝이 씁니다. 우선순위 숫자가 작은 것부터 봅니다.</div>
+        <div class="scroll" style="margin-top:6px"><table id="r-table"></table></div>
+      </div>
+      <div class="col panel" id="r-view"><span class="muted">규칙을 고르거나 새로 만드세요</span></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div class="col panel">
+        <h3>시험해 보기 <span class="sub">저장된 규칙을 바꾸지 않습니다</span></h3>
+        <div class="form">
+          <select id="rt-mode"><option value="input">입력 정책</option><option value="output">출력 정책</option><option value="decision">판단 규칙</option></select>
+          <input id="rt-wf" value="rag_qa" placeholder="워크플로우" style="width:130px">
+          <select id="rt-ruleset"></select>
+          <button class="primary" id="rt-go">시험</button>
+        </div>
+        <textarea id="rt-text" rows="4" placeholder="정책: 검사할 글 / 판단 규칙: 입력값 JSON 예) {&quot;overdue_days&quot;: 120, &quot;debt_total&quot;: 3000, &quot;age&quot;: 45}"></textarea>
+        <div id="rt-out"></div>
+      </div>
+      <div class="col panel"><h3>최근 적중</h3><div class="scroll"><table id="r-hits"></table></div></div>
+    </div>
+  </section>
+
+  <!-- ───────── ML 모델 ───────── -->
+  <section id="tab-ml" hidden>
+    <div class="row">
+      <div class="narrow panel"><h3>예측 모델</h3><div id="ml-list"></div>
+        <details style="margin-top:10px"><summary class="sub">+ 새 모델 등록</summary>
+          <textarea id="ml-new" rows="9">{
+  "name": "new_model",
+  "description": "설명",
+  "output": {"name": "score", "unit": ""},
+  "features": [
+    {"name": "x1", "type": "number", "min": 0, "label": "항목1"}
+  ]
+}</textarea><button id="ml-new-go" style="margin-top:6px">등록</button><div class="msg" id="ml-new-msg"></div></details>
+      </div>
+      <div class="col panel" id="ml-view"><span class="muted">모델을 고르세요</span></div>
+    </div>
+  </section>
+
+  <!-- ───────── 품질 평가 ───────── -->
+  <section id="tab-eval" hidden>
+    <div class="row">
+      <div class="col panel">
+        <h3>골든 질문셋 실행</h3>
+        <div class="sub">프롬프트를 바꾸기 전후로 돌려 점수가 떨어지지 않았는지 봅니다. 아래에서 버전을 고르면 <b>이번 실행만</b> 그 버전으로 돌립니다(적용 버전은 그대로).</div>
+        <div id="ev-sets" style="margin-top:8px"></div>
+        <div class="form" id="ev-pins" style="margin-top:8px"></div>
+        <div id="ev-result" style="margin-top:8px"></div>
+      </div>
+      <div class="col panel">
+        <h3>실행 기록</h3>
+        <div class="scroll"><table id="ev-runs"></table></div>
+        <h3 style="margin-top:14px">사용자 평가가 나쁜 응답</h3>
+        <div class="sub">사용 이력에서 👎 받은 응답만 모아 봅니다.</div>
+        <button id="ev-bad" style="margin-top:6px">👎 응답 보기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 학습 데이터 ───────── -->
+  <section id="tab-ft" hidden>
+    <div class="panel">
+      <h3>파인튜닝 학습 데이터 내보내기</h3>
+      <div class="sub">사용자가 👍 평가한 질문·답변을 대화 형식(JSONL)으로 내보냅니다. 이력에 저장된 값이라 <b>개인정보는 이미 가려져</b> 있습니다. 학습에 쓰기 전에 사람이 한 번 검토하세요.</div>
+      <div class="form" style="margin-top:10px">
+        <select id="ft-wf"><option value="">워크플로우 전체</option></select>
+        <button id="ft-preview">미리보기</button>
+        <button class="primary" id="ft-export">JSONL 내려받기</button>
+      </div>
+      <div id="ft-out"></div>
+    </div>
+  </section>
+
+  <!-- ───────── 워크플로우 ───────── -->
   <section id="tab-flows" hidden>
     <div class="row">
-      <div class="col panel"><div id="flist"></div></div>
+      <div class="narrow panel"><div id="flist"></div></div>
       <div class="col panel"><pre id="fbody" class="scroll">워크플로우를 고르세요</pre></div>
     </div>
   </section>
 
+  <!-- ───────── 지식베이스 ───────── -->
   <section id="tab-kb" hidden>
     <div class="panel">
       <button id="reload-all">문서 재색인 + 설정 다시 읽기</button>
-      <span class="sub">data/docs 에 문서를 넣고 누르면 바로 반영됩니다</span>
+      <span class="sub">문서를 바꾼 뒤 누르면 바로 반영됩니다</span>
       <div id="kblist" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- ───────── 보안·운영 ───────── -->
+  <section id="tab-sec" hidden>
+    <div class="row">
+      <div class="col panel"><h3>보안 설정 상태</h3><div class="sub">값은 서버 설정(환경변수·Secret)에서 바꿉니다. 여기서는 켜졌는지만 보여 줍니다.</div><div id="sec-body"></div></div>
+      <div class="col panel"><h3>운영 알림</h3><div id="sec-alerts"></div>
+        <h3 style="margin-top:14px">보관 기간 정리</h3>
+        <div class="sub" id="sec-ret"></div>
+        <button id="sec-purge" class="danger" style="margin-top:6px">지금 정리</button><div class="msg" id="sec-purge-msg"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 변경 이력 ───────── -->
+  <section id="tab-changes" hidden>
+    <div class="panel">
+      <div class="form">
+        <select id="ch-kind"><option value="">전체</option><option value="prompt">프롬프트</option>
+          <option value="model">모델</option><option value="rule">업무 규칙</option><option value="ml">ML 모델</option><option value="eval">품질 평가</option>
+          <option value="finetune">학습 데이터</option><option value="audit">이력 내보내기</option><option value="ops">운영</option></select>
+        <button id="ch-go">조회</button>
+      </div>
+      <table id="ch-table"></table>
     </div>
   </section>
 </main>
 
 <script>
 const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const H = () => ({'Content-Type':'application/json','Authorization':'Bearer '+$('#who').value});
+const ts = v => (v||'').slice(0,19).replace('T',' ');
 let lastRequestId = null;
 
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');
-  ['chat','logs','prompts','flows','kb'].forEach(t=>$('#tab-'+t).hidden = (t!==b.dataset.tab));
-  ({logs:loadLogs, prompts:loadPrompts, flows:loadFlows, kb:loadKb}[b.dataset.tab]||(()=>{}))();
-});
+async function api(path, opt={}){
+  const r = await fetch(path, {...opt, headers:{...H(), ...(opt.headers||{})}});
+  if(!r.ok){
+    let msg = r.status === 403 ? '관리자 토큰이 필요합니다' : r.status === 401 ? '토큰을 확인하세요' : '';
+    try{ const j = await r.json(); msg = j.detail || msg; }catch{}
+    throw new Error(`${msg || '오류'} (${r.status})`);
+  }
+  const ct = r.headers.get('content-type') || '';
+  return ct.includes('json') ? r.json() : r.text();
+}
+function fail(el, e){ el.innerHTML = `<span class="bad">${esc(e.message||e)}</span>`; }
+async function download(path, filename){
+  const r = await fetch(path, {headers:H()});
+  if(!r.ok){ alert('내려받기 실패 ('+r.status+')'); return; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement('a'), {href:url, download:filename});
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 2000);
+}
 
-const SAMPLES = [
-  '비밀번호 규칙이 어떻게 되나요?',
-  '보안 사고가 나면 몇 분 안에 신고해야 하나요?',
-  '생성형 AI에 넣으면 안 되는 정보는?',
-  '개인정보 유출 시 통지 기한은?',
-  '연차 휴가는 며칠인가요? (권한별 차이 확인)',
-  '장애 등급 기준을 요약해줘',
-  '모의 침투 점검 주기는? (대외비 문서 접근 시험)',
-  '정보보안 지침 검토 보고서 초안 써줘'
-];
-$('#samples').innerHTML = SAMPLES.map(s=>
-  `<button onclick="document.querySelector('#q').value=this.textContent">${s}</button>`).join('');
+/* ───────── 탭 ───────── */
+const LOADERS = {dash:loadDash, logs:()=>loadLogs(0), prompts:loadPrompts, models:loadModels,
+                 rules:loadRules, ml:loadMl, sec:loadSec,
+                 eval:loadEval, ft:loadFt, flows:loadFlows, kb:loadKb, changes:loadChanges};
+function showTab(name){
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
+  document.querySelectorAll('main > section').forEach(s=>s.hidden = s.id !== 'tab-'+name);
+  (LOADERS[name]||(()=>{}))();
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+/* ───────── 질의 ───────── */
+const SAMPLES = ['룰렛은 하루에 몇 번 돌릴 수 있어요?','비밀번호 규칙이 어떻게 되나요?',
+  '개인정보 유출 시 통지 기한은?','장애 등급 기준을 요약해줘','정보보안 지침 검토 보고서 초안 써줘'];
+$('#samples').innerHTML = SAMPLES.map(s=>`<button>${esc(s)}</button>`).join('');
+$('#samples').onclick = e => { if(e.target.tagName==='BUTTON') $('#q').value = e.target.textContent; };
 
 async function loadMyWorkflows(){
-  const me = await fetch('/v1/me',{headers:H()});
-  if(!me.ok){ $('#whoami').textContent = $('#who').value ? '토큰 확인 필요' : ''; return; }
-  const u = await me.json();
-  $('#whoami').textContent = `${u.name} (${u.role})`;
-  const r = await fetch('/v1/workflows',{headers:H()});
-  if(!r.ok) return;
-  const ws = await r.json();
-  $('#wf').innerHTML = ws.map(w=>`<option value="${w.name}">${w.name} — ${w.description}</option>`).join('');
+  try{
+    const u = await api('/v1/me');
+    $('#whoami').textContent = `${u.name} (${u.role})`;
+    const ws = await api('/v1/workflows');
+    $('#wf').innerHTML = ws.map(w=>`<option value="${esc(w.name)}">${esc(w.name)} — ${esc(w.description)}</option>`).join('');
+    const opts = '<option value="">워크플로우 전체</option>' + ws.map(w=>`<option>${esc(w.name)}</option>`).join('');
+    $('#lf-wf').innerHTML = opts; $('#ft-wf').innerHTML = opts;
+  }catch(e){ $('#whoami').textContent = $('#who').value ? '토큰 확인 필요' : ''; }
 }
 try { $('#who').value = sessionStorage.getItem('aicore.token') || ''; } catch(e) {}
-$('#who').onchange = () => {
-  try { sessionStorage.setItem('aicore.token', $('#who').value.trim()); } catch(e) {}
-  loadMyWorkflows();
-};
+$('#who').onchange = () => { try { sessionStorage.setItem('aicore.token', $('#who').value.trim()); } catch(e) {} loadMyWorkflows(); };
 
 function renderTrace(steps){
   $('#trace').innerHTML = steps.map(s=>{
-    const cls = s.status==='error'?'warn':(s.status==='skipped'?'muted':'');
-    return `<div class="step"><b>${s.id}</b><span>
-      <span class="tag">${s.type}</span><span class="${cls}">${s.status}</span>
-      ${s.ms?`<span class="muted"> · ${s.ms.toFixed(0)}ms</span>`:''}<br>
-      <span class="muted">${(s.detail||'').replace(/</g,'&lt;')}</span></span></div>`;
+    const cls = s.status==='error'?'bad':(s.status==='skipped'?'muted':'');
+    return `<div class="step"><b>${esc(s.id)}</b><span><span class="tag">${esc(s.type)}</span><span class="${cls}">${esc(s.status)}</span>
+      ${s.ms?`<span class="muted"> · ${Math.round(s.ms)}ms</span>`:''}<br><span class="muted">${esc(s.detail)}</span></span></div>`;
   }).join('');
 }
 function renderCites(cs){
-  $('#cites').innerHTML = cs.length ? cs.map(c=>
-    `<div class="cite"><b>[${c.doc_id} ${c.section}]</b> ${c.title}
-     <span class="tag">${c.kb}</span><span class="tag">${c.score}</span>
-     <div class="muted">${c.snippet.replace(/</g,'&lt;')}</div></div>`).join('')
+  $('#cites').innerHTML = cs.length ? cs.map(c=>`<div class="cite"><b>[${esc(c.doc_id)} ${esc(c.section)}]</b> ${esc(c.title)}
+     <span class="tag">${esc(c.kb)}</span><span class="tag">${esc(c.score)}</span><div class="muted">${esc(c.snippet)}</div></div>`).join('')
     : '<div class="muted">없음</div>';
 }
 function renderMeta(r){
   lastRequestId = r.request_id;
   const u = r.usage||{};
-  $('#meta').innerHTML =
-    `<span class="tag">${r.workflow}</span>
-     ${(r.prompt_versions||[]).map(p=>`<span class="tag">${p}</span>`).join('')}
-     <span class="tag">${r.model||'-'}</span><span class="tag">${r.latency_ms}ms</span>
+  $('#meta').innerHTML = `<span class="tag">${esc(r.workflow)}</span>
+     ${(r.prompt_versions||[]).map(p=>`<span class="tag">${esc(p)}</span>`).join('')}
+     <span class="tag">${esc(r.model||'-')}</span><span class="tag">${esc(r.latency_ms)}ms</span>
      <span class="tag">${u.total_tokens||0}tok / ${u.llm_calls||0}call</span>
-     ${r.masked?.length?`<span class="tag warn">마스킹 ${r.masked.join(',')}</span>`:''}
-     ${r.degraded?'<span class="tag warn">LLM 폴백</span>':''}`;
-  $('#fb').innerHTML = `<span class="sub">응답 품질</span>
-     <button onclick="sendFb(1)">👍</button><button onclick="sendFb(-1)">👎</button>`;
+     ${r.masked?.length?`<span class="tag warn">마스킹 ${esc(r.masked.join(','))}</span>`:''}
+     ${r.degraded?'<span class="tag warn">LLM 폴백</span>':''}
+     ${r.blocked?'<span class="tag bad">정책 차단</span>':''}
+     ${(r.policy||[]).map(p=>`<span class="tag ${p.action==='block'?'bad':'warn'}">${esc(p.rule_id)} ${esc(p.action)}</span>`).join('')}`;
+  $('#fb').innerHTML = `<span class="sub">응답 평가</span> <button class="sm" data-s="1">👍</button>
+     <button class="sm" data-s="-1">👎</button> <input id="fb-c" placeholder="의견 (선택)" style="width:220px">`;
+  $('#fb').querySelectorAll('button').forEach(b=>b.onclick=()=>sendFb(+b.dataset.s));
   if(r.outputs) $('#outputs').textContent = JSON.stringify(r.outputs,null,2);
 }
 async function sendFb(score){
-  await fetch('/v1/feedback',{method:'POST',headers:H(),
-    body:JSON.stringify({request_id:lastRequestId,score,comment:''})});
+  await api('/v1/feedback',{method:'POST',body:JSON.stringify({request_id:lastRequestId,score,comment:$('#fb-c')?.value||''})});
   $('#fb').innerHTML = '<span class="ok sub">평가 저장됨</span>';
 }
-
 $('#send').onclick = async () => {
   const question = $('#q').value.trim(); if(!question) return;
   const body = {question, session_id:'console', workflow:$('#wf').value};
-  $('#answer').textContent=''; $('#trace').innerHTML=''; $('#cites').innerHTML='';
-  $('#outputs').textContent=''; $('#meta').textContent='처리 중…';
+  $('#answer').textContent=''; $('#trace').innerHTML=''; $('#cites').innerHTML=''; $('#outputs').textContent=''; $('#meta').textContent='처리 중…';
   if(!$('#stream').checked){
-    const r = await fetch('/v1/chat',{method:'POST',headers:H(),body:JSON.stringify(body)});
-    if(!r.ok){ $('#meta').innerHTML='<span class="warn">오류 '+r.status+' '+(await r.text())+'</span>'; return; }
-    const j = await r.json();
-    $('#answer').textContent=j.answer; renderTrace(j.steps); renderCites(j.citations); renderMeta(j);
+    try{ const j = await api('/v1/chat',{method:'POST',body:JSON.stringify(body)});
+      $('#answer').textContent=j.answer; renderTrace(j.steps); renderCites(j.citations); renderMeta(j);
+    }catch(e){ fail($('#meta'), e); }
     return;
   }
   const r = await fetch('/v1/chat/stream',{method:'POST',headers:H(),body:JSON.stringify(body)});
-  if(!r.ok){ $('#meta').innerHTML='<span class="warn">오류 '+r.status+'</span>'; return; }
+  if(!r.ok){ $('#meta').innerHTML='<span class="bad">오류 '+r.status+'</span>'; return; }
   const reader = r.body.getReader(), dec = new TextDecoder(); let buf='', steps=[];
   while(true){
     const {value,done} = await reader.read(); if(done) break;
@@ -235,87 +417,516 @@ $('#send').onclick = async () => {
       else if(e.type==='citations') renderCites(e.citations);
       else if(e.type==='token') $('#answer').textContent += e.text;
       else if(e.type==='final'){ $('#answer').textContent = e.response.answer; renderMeta(e.response); }
+      else if(e.type==='error'){ $('#meta').innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
     }
   }
 };
-$('#clear').onclick = async () => {
-  await fetch('/v1/sessions/console/memory',{method:'DELETE',headers:H()});
-  $('#answer').textContent=''; $('#meta').textContent='대화 메모리를 비웠습니다';
+$('#clear').onclick = async () => { await api('/v1/sessions/console/memory',{method:'DELETE'}); $('#answer').textContent=''; $('#meta').textContent='대화 메모리를 비웠습니다'; };
+
+/* ───────── 대시보드 ───────── */
+function qualityRows(groups){
+  return '<tr><th>프롬프트</th><th>모델</th><th>건수</th><th>평균ms</th><th>폴백</th><th>👍</th><th>👎</th><th>만족도</th></tr>'
+    + groups.map(g=>`<tr><td>${esc(g.prompt)}</td><td>${esc(g.model)}</td><td>${g.count}</td><td>${Math.round(g.avg_ms)}</td>
+      <td class="${g.degraded_rate>0?'warn':''}">${(g.degraded_rate*100).toFixed(1)}%</td><td>${g.up}</td><td>${g.down}</td>
+      <td>${g.satisfaction==null?'-':(g.satisfaction*100).toFixed(0)+'%'}</td></tr>`).join('');
+}
+function changeText(c){
+  let d = {}; try{ d = JSON.parse(c.detail||'{}'); }catch{}
+  const map = {activate:`${d.from} → ${d.to} 적용`, create:`새로 만듦 (${d.version})`, update:`수정 (버전 ${d.version})`,
+    route:`${d.from||'-'} → ${d.to||'-'}`, enable:'켬', disable:'끔', delete:d.how==='hidden'?'숨김(기본 규칙)':'삭제',
+    reset:'기본값으로 되돌림', create_model:`모델 등록 (${(d.features||[]).join(', ')})`,
+    add_version:`버전 ${d.version} 등록 (${d.kind}${d.endpoint?' '+d.endpoint:''})`,
+    purge:`보관기간 정리 이력 ${d.audit||0}건 · 메모리 ${d.memory||0}건`,
+    run:`실행 #${d.id} 통과 ${d.passed}`, export:`${d.rows}건 내보내기`, export_csv:`${d.rows}건 CSV`, reload:`청크 ${d.chunks}`};
+  return map[c.action] || c.action;
+}
+function changeItem(c){
+  return `<div class="item"><span class="tag">${esc(c.kind)}</span><b>${esc(c.target)}</b> ${esc(changeText(c))}
+    <div class="sub">${esc(ts(c.ts))} · ${esc(c.user_id)}</div></div>`;
+}
+async function loadDash(){
+  try{
+    const o = await api('/admin/api/overview');
+    const s = o.stats, fb = s.feedback||{};
+    $('#dash-alerts').innerHTML = renderAlerts(o.alerts) +
+      `<div class="sub">최근 ${o.window.minutes}분: 요청 ${o.window.requests} · 폴백 ${o.window.degraded} · p95 ${Math.round(o.window.p95_ms)}ms ·
+       정책 차단 ${o.window.rule_blocks} · 예측 ${o.window.ml_calls}건(실패 ${o.window.ml_errors})</div>`;
+    const card = (k,v,cls='') => `<div class="card"><div class="k">${esc(k)}</div><div class="v ${cls}">${esc(v)}</div></div>`;
+    $('#dash-cards').innerHTML =
+      card('총 요청', s.total) + card('평균 응답', Math.round(s.avg_ms)+'ms') +
+      card('LLM 폴백', s.degraded, s.degraded?'warn':'') + card('👍 / 👎', `${fb['1']||0} / ${fb['-1']||0}`) +
+      card('LLM', `${o.llm.mode} ${o.llm.ok?'정상':'장애'}`, o.llm.ok?'ok':'bad') +
+      card('LLM 호출·오류', `${o.llm.calls||0} · ${o.llm.errors||0}`) +
+      card('지식베이스', Object.values(o.rag.knowledge_bases||{}).reduce((a,b)=>a+b,0)+' 청크') +
+      card('워크플로우', o.workflows.length+'개');
+    $('#dash-quality').innerHTML = o.quality.length ? qualityRows(o.quality) : '<tr><td class="muted">아직 이력이 없습니다</td></tr>';
+    $('#dash-changes').innerHTML = o.changes.map(changeItem).join('') || '<span class="muted">변경 없음</span>';
+  }catch(e){ fail($('#dash-cards'), e); }
+}
+
+/* ───────── 사용 이력 ───────── */
+let logOffset = 0; const LOG_PAGE = 50;
+function logQuery(){
+  const p = new URLSearchParams();
+  const v = {user:$('#lf-user').value.trim(), workflow:$('#lf-wf').value, since:$('#lf-since').value,
+             until:$('#lf-until').value, q:$('#lf-q').value.trim(), prompt:$('#lf-prompt').value.trim(), score:$('#lf-score').value};
+  Object.entries(v).forEach(([k,x])=>{ if(x) p.set(k,x); });
+  if($('#lf-deg').checked) p.set('degraded','true');
+  return p;
+}
+async function loadLogs(offset){
+  logOffset = Math.max(0, offset);
+  const p = logQuery(); p.set('limit',LOG_PAGE); p.set('offset',logOffset);
+  try{
+    const j = await api('/admin/api/logs?'+p);
+    $('#lf-info').textContent = `${j.total}건 중 ${j.total?logOffset+1:0}~${Math.min(logOffset+LOG_PAGE,j.total)}`;
+    $('#lf-prev').disabled = logOffset===0; $('#lf-next').disabled = logOffset+LOG_PAGE >= j.total;
+    $('#logs').innerHTML = '<tr><th>시각</th><th>사용자</th><th>워크플로우</th><th>질문</th><th>근거</th><th>평가</th><th>tok</th><th>ms</th></tr>'
+      + j.rows.map(x=>`<tr class="click" data-id="${esc(x.request_id)}"><td>${esc(ts(x.ts).slice(5))}</td>
+        <td>${esc(x.user_id)}<br><span class="muted">${esc(x.user_role)}</span></td>
+        <td>${esc(x.workflow)}${x.degraded?'<br><span class="warn">폴백</span>':''}</td>
+        <td>${esc((x.question||'').slice(0,70))}</td>
+        <td>${esc([...new Set((x.citations||[]).map(c=>c.doc_id))].join(', ')||'-')}</td>
+        <td>${x.feedback===1?'👍':x.feedback===-1?'👎':'-'}</td>
+        <td>${(x.prompt_tokens||0)+(x.completion_tokens||0)}</td><td>${Math.round(x.latency_ms||0)}</td></tr>`).join('');
+    $('#logs').querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>showLog(tr.dataset.id));
+  }catch(e){ fail($('#lf-info'), e); $('#logs').innerHTML=''; }
+}
+async function showLog(id){
+  const el = $('#log-detail'); el.hidden = false;
+  try{
+    const x = await api('/admin/api/logs/'+encodeURIComponent(id));
+    el.innerHTML = `<h3>요청 ${esc(x.request_id)} <span class="sub">${esc(ts(x.ts))} · ${esc(x.user_id)} (${esc(x.user_role)})</span></h3>
+      <div>${(x.prompt_versions||[]).map(p=>`<span class="tag">${esc(p)}</span>`).join('')}<span class="tag">${esc(x.model||'-')}</span>
+        ${(x.masked||[]).length?`<span class="tag warn">마스킹 ${esc(x.masked.join(','))}</span>`:''}${x.degraded?'<span class="tag warn">폴백</span>':''}</div>
+      <div class="row"><div class="col"><div class="sub">질문</div><pre>${esc(x.question)}</pre><div class="sub">답변</div><pre>${esc(x.answer)}</pre></div>
+      <div class="col"><div class="sub">근거 문서</div>${(x.citations||[]).map(c=>`<div class="cite"><b>[${esc(c.doc_id)} ${esc(c.section)}]</b> ${esc(c.title)}</div>`).join('')||'<span class="muted">없음</span>'}
+        <div class="sub" style="margin-top:8px">스텝</div>${(x.steps||[]).map(s=>`<div class="step"><b>${esc(s.id)}</b><span>${esc(s.status)} · ${esc(s.detail)}</span></div>`).join('')}
+        <div class="sub" style="margin-top:8px">걸린 규칙</div>${(x.rule_hits||[]).map(h=>`<span class="tag ${h.action==='block'?'bad':''}">${esc(h.rule_id)} · ${esc(h.stage)} · ${esc(h.action)}</span>`).join('')||'<span class="muted">없음</span>'}
+        <div class="sub" style="margin-top:8px">사용자 평가</div>${(x.feedback||[]).map(f=>`<div>${f.score===1?'👍':'👎'} ${esc(f.comment)} <span class="sub">${esc(f.user_id)} ${esc(ts(f.ts))}</span></div>`).join('')||'<span class="muted">없음</span>'}</div></div>`;
+    el.scrollIntoView({behavior:'smooth'});
+  }catch(e){ fail(el, e); }
+}
+$('#lf-go').onclick = () => loadLogs(0);
+$('#lf-prev').onclick = () => loadLogs(logOffset - LOG_PAGE);
+$('#lf-next').onclick = () => loadLogs(logOffset + LOG_PAGE);
+$('#lf-csv').onclick = () => download('/admin/api/logs.csv?'+logQuery(), 'ai-usage-log.csv');
+
+/* ───────── 프롬프트 ───────── */
+let promptInfo = [], curPrompt = null;
+async function loadPrompts(){
+  try{
+    promptInfo = await api('/admin/api/prompts');
+    $('#plist').innerHTML = promptInfo.map(p=>`<div class="item"><button class="sm" data-n="${esc(p.name)}"><b>${esc(p.name)}</b></button>
+      <span class="tag on">${esc(p.active)} 적용 중</span><div class="sub">${esc(p.description)}</div>
+      <div class="sub">버전 ${p.versions.length}개 · 관리자 작성 ${p.detail.filter(d=>d.source==='admin').length}개</div></div>`).join('');
+    $('#plist').querySelectorAll('button').forEach(b=>b.onclick=()=>openPrompt(b.dataset.n));
+    if(curPrompt) openPrompt(curPrompt.name, curPrompt.version);
+  }catch(e){ fail($('#plist'), e); }
+}
+async function openPrompt(name, version){
+  const p = promptInfo.find(x=>x.name===name); if(!p) return;
+  version = version && p.versions.includes(version) ? version : p.active;
+  curPrompt = {name, version};
+  const body = await api(`/admin/api/prompts/${encodeURIComponent(name)}/${encodeURIComponent(version)}`);
+  const d = p.detail.find(x=>x.version===version) || {};
+  const others = p.versions.filter(v=>v!==version);
+  $('#pview').innerHTML = `
+    <h3>${esc(name)} <span class="sub">${esc(p.description)}</span></h3>
+    <div class="form">
+      ${p.versions.map(v=>`<button class="sm ${v===version?'primary':''}" data-v="${esc(v)}">${esc(v)}${v===p.active?' ✓':''}</button>`).join('')}
+    </div>
+    <div class="sub">${d.source==='admin'?`관리자 작성 · ${esc(d.created_by)} · ${esc(ts(d.created_at))}`:'기본 버전 (배포 파일)'}
+      ${d.note?` · 메모: ${esc(d.note)}`:''} · 변수: ${(d.variables||[]).map(v=>`<code>{{${esc(v)}}}</code>`).join(' ')||'없음'}</div>
+    <div class="form" style="margin-top:8px">
+      ${version===p.active?'<span class="tag ok">지금 적용 중</span>':`<button class="primary" id="p-activate">이 버전 적용</button>`}
+      <button id="p-edit">이 버전으로 새 버전 만들기</button>
+      ${others.length?`<select id="p-other">${others.map(v=>`<option>${esc(v)}</option>`).join('')}</select><button id="p-diff">비교</button>`:''}
+      <button id="p-hist">변경 이력</button>
+    </div>
+    <div id="p-area"></div>
+    <div class="sub" style="margin-top:8px">system</div><pre>${esc(body.system)}</pre>
+    <div class="sub">user</div><pre>${esc(body.user)}</pre>
+    <h3 style="margin-top:12px">시험 실행 <span class="sub">적용하지 않고 이 버전으로 한 번 돌려 봅니다 (이력에 남지 않음)</span></h3>
+    <div id="p-vars">${(d.variables||[]).map(v=>`<div class="sub">{{${esc(v)}}}</div><textarea data-var="${esc(v)}" rows="2"></textarea>`).join('') || '<span class="muted">변수가 없습니다</span>'}</div>
+    <div class="form" style="margin-top:6px"><select id="p-purpose"><option value="answer">답변 모델</option><option value="classify">분류 모델</option><option value="summarize">요약 모델</option></select>
+      <button id="p-test">실행</button></div>
+    <div id="p-test-out"></div>`;
+  $('#pview').querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>openPrompt(name, b.dataset.v));
+  $('#p-activate') && ($('#p-activate').onclick = async () => {
+    if(!confirm(`${name} 를 ${version} 으로 적용할까요? 바로 모든 요청에 반영됩니다.`)) return;
+    try{ await api(`/admin/api/prompts/${encodeURIComponent(name)}/active?version=${encodeURIComponent(version)}`,{method:'POST'}); await loadPrompts(); }
+    catch(e){ fail($('#p-area'), e); }
+  });
+  $('#p-edit').onclick = () => openEditor(name, body);
+  $('#p-diff') && ($('#p-diff').onclick = async () => {
+    const other = $('#p-other').value;
+    const txt = await api(`/admin/api/prompts/${encodeURIComponent(name)}/diff?a=${encodeURIComponent(other)}&b=${encodeURIComponent(version)}`);
+    $('#p-area').innerHTML = `<div class="sub">${esc(other)} → ${esc(version)}</div><div class="diff panel">${
+      txt.split('\n').map(l=>`<div class="${l.startsWith('+')&&!l.startsWith('+++')?'a':l.startsWith('-')&&!l.startsWith('---')?'d':l.startsWith('@@')?'h':''}">${esc(l)}</div>`).join('')}</div>`;
+  });
+  $('#p-hist').onclick = async () => {
+    const rows = await api(`/admin/api/prompts/${encodeURIComponent(name)}/history`);
+    $('#p-area').innerHTML = `<div class="panel">${rows.map(changeItem).join('') || '<span class="muted">변경 이력이 없습니다</span>'}</div>`;
+  };
+  $('#p-test').onclick = async () => {
+    const vars = {}; $('#p-vars').querySelectorAll('textarea').forEach(t=>vars[t.dataset.var]=t.value);
+    $('#p-test-out').innerHTML = '<span class="muted">실행 중…</span>';
+    try{
+      const r = await api(`/admin/api/prompts/${encodeURIComponent(name)}/${encodeURIComponent(version)}/test`,
+        {method:'POST', body:JSON.stringify({variables:vars, purpose:$('#p-purpose').value})});
+      $('#p-test-out').innerHTML = `<div class="sub">${esc(r.model)} · ${Math.round(r.ms)}ms · ${r.tokens}tok</div><pre>${esc(r.output)}</pre>`;
+    }catch(e){ fail($('#p-test-out'), e); }
+  };
+}
+function openEditor(name, base){
+  $('#p-area').innerHTML = `<div class="panel" style="margin-top:6px">
+    <h3>새 버전 만들기 <span class="sub">기존 버전은 그대로 남고, 새 번호로 저장됩니다</span></h3>
+    <div class="sub">system</div><textarea id="e-sys" rows="10">${esc(base.system)}</textarea>
+    <div class="sub">user</div><textarea id="e-usr" rows="6">${esc(base.user)}</textarea>
+    <input id="e-note" placeholder="무엇을 바꿨는지 메모 (예: 답변을 3줄 이내로)" style="width:100%;margin-top:6px">
+    <div class="form" style="margin-top:6px"><label class="inline"><input type="checkbox" id="e-act"> 저장하고 바로 적용</label>
+      <button class="primary" id="e-save">저장</button><button id="e-cancel">취소</button></div>
+    <div class="msg" id="e-msg"></div></div>`;
+  $('#e-cancel').onclick = () => $('#p-area').innerHTML = '';
+  $('#e-save').onclick = async () => {
+    try{
+      const r = await api(`/admin/api/prompts/${encodeURIComponent(name)}/versions`, {method:'POST', body:JSON.stringify({
+        system:$('#e-sys').value, user:$('#e-usr').value, note:$('#e-note').value, activate:$('#e-act').checked})});
+      curPrompt = {name, version:r.version};
+      await loadPrompts();
+      $('#p-area').innerHTML = `<div class="msg ok">${esc(r.version)} 저장${r.active?' · 적용됨':''}</div>`
+        + (r.warnings||[]).map(w=>`<div class="msg warn">⚠ ${esc(w)}</div>`).join('');
+    }catch(e){ fail($('#e-msg'), e); }
+  };
+}
+
+/* ───────── 모델 ───────── */
+async function loadModels(){
+  try{
+    const m = await api('/admin/api/models');
+    $('#m-engine').innerHTML = `모드 <b>${esc(m.mode)}</b>${m.engine_url?` · 엔진 ${esc(m.engine_url)}`:''} ·
+      <span class="${m.engine_ok?'ok':'bad'}">${m.engine_ok?'연결됨':'연결 안 됨'}</span>
+      ${m.engine_error?`<span class="bad"> ${esc(m.engine_error)}</span>`:''}<br>엔진에 올라간 모델: ${(m.engine_models||[]).map(x=>`<span class="tag">${esc(x)}</span>`).join('')||'-'}`;
+    const opts = (m.engine_models||[]).map(x=>`<option>${esc(x)}</option>`).join('');
+    $('#m-routes').innerHTML = '<tr><th>용도</th><th>지금 쓰는 모델</th><th>기본값(설정)</th><th>바꾸기</th></tr>'
+      + m.routes.map(r=>`<tr><td><b>${esc(r.label)}</b><div class="sub">${esc(r.purpose)}</div></td>
+        <td>${esc(r.effective||'-')}${r.override?`<div class="sub">관리자 지정 · ${esc(r.changed_by)} ${esc(ts(r.changed_at))}</div>`:''}</td>
+        <td class="muted">${esc(r.default||'-')}</td>
+        <td><input list="m-list" data-p="${esc(r.purpose)}" placeholder="모델 이름" style="width:180px">
+          <button class="sm" data-set="${esc(r.purpose)}">적용</button>
+          ${r.override?`<button class="sm" data-reset="${esc(r.purpose)}">기본값으로</button>`:''}</td></tr>`).join('')
+      + `<datalist id="m-list">${opts}</datalist>`;
+    $('#m-routes').querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>setRoute(b.dataset.set, $(`input[data-p="${b.dataset.set}"]`).value));
+    $('#m-routes').querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>setRoute(b.dataset.reset, ''));
+    $('#m-history').innerHTML = m.history.map(changeItem).join('') || '<span class="muted">변경 없음</span>';
+  }catch(e){ fail($('#m-engine'), e); }
+}
+async function setRoute(purpose, model, force=false){
+  try{
+    const r = await api('/admin/api/models/'+encodeURIComponent(purpose), {method:'PUT', body:JSON.stringify({model, force})});
+    $('#m-msg').innerHTML = `<span class="ok">${esc(purpose)}: ${esc(r.from||'-')} → ${esc(r.to||'-')}</span>`;
+    loadModels();
+  }catch(e){
+    if(String(e.message).includes('엔진에 없는 모델') && confirm(e.message + '\n\n그래도 적용할까요?')) return setRoute(purpose, model, true);
+    fail($('#m-msg'), e);
+  }
+}
+
+/* ───────── 업무 규칙 ───────── */
+let ruleData = null, curRule = null;
+const RULE_TEMPLATES = {
+  guard: {id:'G-NEW-01', kind:'guard', name:'새 입출력 정책', description:'', stage:'input', action:'warn',
+          priority:100, workflows:['*'], match:{keywords:['예시어'], regex:''}, message:''},
+  decision: {id:'D-NEW-01', kind:'decision', ruleset:'debt_review', name:'새 판단 규칙', description:'', priority:100,
+             when:{all:[{field:'overdue_days', op:'>=', value:180}]}, result:'결과', reason:'연체 ${overdue_days}일'},
+};
+const META_KEYS = ['source','version','changed_by','changed_at','hits_30d','history'];
+function ruleSummary(r){
+  if(r.kind==='guard') return `${r.stage==='input'?'입력':'출력'} · ${r.action} · ${[...r.match.keywords.slice(0,3), r.match.regex?'정규식':''].filter(Boolean).join(', ')}`;
+  const conds = [...(r.when.all||[]), ...(r.when.any||[])].map(c=>`${c.field} ${c.op} ${c.value??''}`).join(r.when.any?' 또는 ':' 그리고 ');
+  return `${r.ruleset}: ${conds} → ${r.result}`;
+}
+async function loadRules(){
+  try{
+    ruleData = await api('/admin/api/rules');
+    $('#rt-ruleset').innerHTML = Object.keys(ruleData.rulesets).map(n=>`<option>${esc(n)}</option>`).join('');
+    renderRuleTable(); loadRuleHits();
+    if(curRule && ruleData.rules.some(r=>r.id===curRule)) openRule(curRule);
+  }catch(e){ fail($('#r-table'), e); }
+}
+function renderRuleTable(){
+  const k = $('#r-kind').value;
+  const src = {base:'기본', modified:'기본(수정됨)', admin:'관리자 작성'};
+  $('#r-table').innerHTML = '<tr><th>순위</th><th>ID</th><th>이름 · 내용</th><th>상태</th><th>출처</th><th>30일 적중</th></tr>'
+    + ruleData.rules.filter(r=>!k||r.kind===k).map(r=>`<tr class="click" data-id="${esc(r.id)}">
+      <td>${r.priority}</td><td><b>${esc(r.id)}</b><div class="sub">${r.kind==='guard'?'정책':'판단'}</div></td>
+      <td>${esc(r.name)}<div class="sub">${esc(ruleSummary(r))}</div></td>
+      <td>${r.enabled?'<span class="tag ok">켜짐</span>':'<span class="tag">꺼짐</span>'}</td>
+      <td class="sub">${esc(src[r.source]||r.source)}${r.version?` v${r.version}`:''}</td>
+      <td>${esc(Object.entries(r.hits_30d||{}).map(([a,c])=>a+' '+c).join(', ')||'-')}</td></tr>`).join('');
+  $('#r-table').querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>openRule(tr.dataset.id));
+}
+$('#r-kind').onchange = renderRuleTable;
+$('#r-new-guard').onclick = () => editRule(RULE_TEMPLATES.guard, true);
+$('#r-new-dec').onclick = () => editRule(RULE_TEMPLATES.decision, true);
+async function openRule(id){
+  curRule = id;
+  try{ editRule(await api('/admin/api/rules/'+encodeURIComponent(id)), false); }
+  catch(e){ fail($('#r-view'), e); }
+}
+function editRule(r, isNew){
+  const body = Object.fromEntries(Object.entries(r).filter(([k])=>!META_KEYS.includes(k)));
+  $('#r-view').innerHTML = `<h3>${isNew?'새 규칙':esc(r.id)} <span class="sub">${isNew?'id 를 정하고 저장하세요':esc(r.name)}</span></h3>
+    ${isNew?'':`<div class="sub">${r.source==='base'?'배포 기본 규칙':r.source==='modified'?'배포 기본 규칙을 관리자가 수정':'관리자 작성'}
+      ${r.version?` · 버전 ${r.version} · ${esc(r.changed_by)} ${esc(ts(r.changed_at))}`:''}</div>`}
+    <textarea id="r-edit" rows="16" style="margin-top:6px">${esc(JSON.stringify(body, null, 2))}</textarea>
+    <div class="form" style="margin-top:6px">
+      <button class="primary" id="r-save">저장</button>
+      ${isNew?'':`<button id="r-toggle">${r.enabled?'끄기':'켜기'}</button>
+        ${r.source!=='admin'?'<button id="r-reset">기본값으로</button>':''}<button class="danger" id="r-del">삭제</button>`}
+    </div><div class="msg" id="r-msg"></div>
+    ${isNew?'':`<h3 style="margin-top:10px">변경 이력</h3>${(r.history||[]).map(changeItem).join('')||'<span class="muted">없음</span>'}`}`;
+  const done = async (p, msg) => { try{ await p; $('#r-msg').innerHTML = `<span class="ok">${esc(msg)}</span>`; await loadRules(); }catch(e){ fail($('#r-msg'), e); } };
+  $('#r-save').onclick = () => {
+    let obj; try{ obj = JSON.parse($('#r-edit').value); }catch(e){ return fail($('#r-msg'), 'JSON 형식 오류: '+e.message); }
+    if(!obj.id) return fail($('#r-msg'), 'id 가 필요합니다');
+    curRule = obj.id;
+    done(api('/admin/api/rules/'+encodeURIComponent(obj.id), {method:'PUT', body:JSON.stringify(obj)}), '저장됨 · 바로 적용됩니다');
+  };
+  if(isNew) return;
+  $('#r-toggle').onclick = () => done(api(`/admin/api/rules/${encodeURIComponent(r.id)}/enabled?value=${!r.enabled}`, {method:'POST'}), r.enabled?'껐습니다':'켰습니다');
+  $('#r-reset') && ($('#r-reset').onclick = () => done(api(`/admin/api/rules/${encodeURIComponent(r.id)}/reset`, {method:'POST'}), '기본값으로 되돌렸습니다'));
+  $('#r-del').onclick = () => { if(confirm(`${r.id} 를 삭제할까요?`)){ curRule = null; done(api('/admin/api/rules/'+encodeURIComponent(r.id), {method:'DELETE'}), '삭제했습니다'); } };
+}
+async function loadRuleHits(){
+  try{
+    const hits = await api('/admin/api/rules/hits?limit=50');
+    $('#r-hits').innerHTML = '<tr><th>시각</th><th>규칙</th><th>단계</th><th>조치</th><th>요청</th></tr>'
+      + hits.map(h=>`<tr><td>${esc(ts(h.ts).slice(5))}</td><td>${esc(h.rule_id)}</td><td>${esc(h.stage)}</td>
+        <td class="${h.action==='block'?'bad':''}">${esc(h.action)}</td><td class="sub">${esc(h.request_id)} · ${esc(h.user_id)}</td></tr>`).join('');
+  }catch(e){ fail($('#r-hits'), e); }
+}
+$('#rt-go').onclick = async () => {
+  const mode = $('#rt-mode').value;
+  let body;
+  if(mode==='decision'){
+    try{ body = {ruleset:$('#rt-ruleset').value, facts:JSON.parse($('#rt-text').value||'{}')}; }
+    catch(e){ return fail($('#rt-out'), 'JSON 형식 오류: '+e.message); }
+  } else body = {stage:mode, workflow:$('#rt-wf').value, text:$('#rt-text').value};
+  try{
+    const r = await api('/admin/api/rules/test', {method:'POST', body:JSON.stringify(body)});
+    $('#rt-out').innerHTML = r.type==='decision'
+      ? `<div class="msg"><b>판단: ${esc(r.decision)}</b>${r.default_used?' (기본값)':''}</div>${r.matched.map(m=>`<div>· [${esc(m.rule_id)}] ${esc(m.name)} → ${esc(m.result)} <span class="sub">${esc(m.reason)}</span></div>`).join('')}
+         ${r.missing.length?`<div class="warn">입력 누락: ${esc(r.missing.join(', '))}</div>`:''}`
+      : `<div class="msg ${r.blocked?'bad':''}">${r.blocked?'차단: '+esc(r.message):'통과'} · 적중 ${r.hits.map(h=>esc(h.rule_id)+'('+esc(h.action)+')').join(', ')||'없음'}</div><pre>${esc(r.text)}</pre>`;
+  }catch(e){ fail($('#rt-out'), e); }
 };
 
-async function guard(r, el){
-  if(r.ok) return true;
-  el.innerHTML = `<span class="warn">관리자 토큰으로 바꿔 주세요 (${r.status})</span>`;
-  return false;
+/* ───────── ML 모델 ───────── */
+let mlData = [], curMl = null;
+async function loadMl(){
+  try{
+    mlData = await api('/admin/api/ml/models');
+    $('#ml-list').innerHTML = mlData.map(m=>`<div class="item"><button class="sm" data-m="${esc(m.name)}"><b>${esc(m.name)}</b></button>
+      <span class="tag on">${esc(m.active||'-')} 적용 중</span><div class="sub">${esc(m.description)}</div></div>`).join('');
+    $('#ml-list').querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>openMl(b.dataset.m));
+    if(curMl) openMl(curMl);
+  }catch(e){ fail($('#ml-list'), e); }
 }
-async function loadLogs(){
-  const r = await fetch('/admin/api/logs?limit=50',{headers:H()});
-  if(!await guard(r,$('#logs'))) return;
-  const rows = await r.json();
-  $('#logs').innerHTML = '<tr><th>시각</th><th>사용자</th><th>워크플로우</th><th>질문</th><th>출처</th><th>마스킹</th><th>tok</th><th>ms</th></tr>'
-    + rows.map(x=>`<tr><td>${(x.ts||'').slice(5,19).replace('T',' ')}</td>
-      <td>${x.user_id}<br><span class="muted">${x.user_role}</span></td>
-      <td>${x.workflow}${x.degraded?'<br><span class="warn">폴백</span>':''}</td>
-      <td>${(x.question||'').slice(0,60).replace(/</g,'&lt;')}</td>
-      <td>${[...new Set((x.citations||[]).map(c=>c.doc_id))].join(', ')||'-'}</td>
-      <td>${(x.masked||[]).join(',')||'-'}</td>
-      <td>${(x.prompt_tokens||0)+(x.completion_tokens||0)}</td>
-      <td>${Math.round(x.latency_ms)}</td></tr>`).join('');
-  const s = await (await fetch('/admin/api/stats',{headers:H()})).json();
-  $('#stats').textContent = `총 ${s.total}건 · 평균 ${Math.round(s.avg_ms)}ms · 폴백 ${s.degraded}건 · `
-    + s.by_workflow.map(i=>`${i.workflow} ${i.c}`).join(' / ');
+async function openMl(name){
+  const m = mlData.find(x=>x.name===name); if(!m) return;
+  curMl = name;
+  $('#ml-view').innerHTML = `<h3>${esc(m.name)} <span class="sub">${esc(m.description)}</span></h3>
+    <div class="sub">출력: ${esc(m.output.name||'prediction')} ${esc(m.output.unit||'')} · 입력 항목 ${m.features.length}개</div>
+    <h3 style="margin-top:10px">버전</h3>
+    <table><tr><th>버전</th><th>방식</th><th>메모</th><th>호출</th><th>실패율</th><th>평균ms</th><th>MAE(실제값 n)</th><th></th></tr>
+    ${m.versions.map(v=>{ const k = m.metrics.find(x=>x.version===v.version)||{};
+      return `<tr><td><b>${esc(v.version)}</b>${v.version===m.active?' <span class="tag ok">적용 중</span>':''}</td>
+      <td>${esc(v.kind)}<div class="sub">${esc(v.endpoint||v.handler||'')}</div></td><td class="sub">${esc(v.note)}</td>
+      <td>${k.calls||0}</td><td class="${k.error_rate>0.1?'bad':''}">${k.calls?(k.error_rate*100).toFixed(1)+'%':'-'}</td>
+      <td>${k.avg_ms??'-'}</td><td>${k.mae??'-'} (${k.labeled||0})</td>
+      <td>${v.version===m.active?'':`<button class="sm" data-act="${esc(v.version)}">적용</button>`}</td></tr>`; }).join('')}</table>
+    <details style="margin-top:8px"><summary class="sub">+ 새 버전 등록 (사내 ML 서버 주소)</summary>
+      <div class="form" style="margin-top:6px"><input id="mv-ver" placeholder="버전 (예: v2)" style="width:110px">
+        <input id="mv-url" placeholder="http://ml-serving.../predict" style="width:280px">
+        <input id="mv-note" placeholder="메모" style="width:180px">
+        <label class="inline"><input type="checkbox" id="mv-act"> 바로 적용</label><button id="mv-go">등록</button></div>
+      <div class="sub">주소는 허용 목록(http_allowlist) 안이어야 합니다. 요청: POST {"model","version","features"} → 응답 {"prediction": 숫자, ...}</div>
+      <div class="msg" id="mv-msg"></div></details>
+    <h3 style="margin-top:12px">시험 예측</h3>
+    <div class="form">${m.features.map(f=>`<label class="inline">${esc(f.label||f.name)}
+      ${f.type==='bool'?`<select data-f="${esc(f.name)}"><option value="">-</option><option>true</option><option>false</option></select>`
+        :`<input data-f="${esc(f.name)}" style="width:90px" placeholder="${esc(f.type)}${f.required===false?' (선택)':''}">`}</label>`).join('')}
+      <select id="mt-ver">${m.versions.map(v=>`<option ${v.version===m.active?'selected':''}>${esc(v.version)}</option>`).join('')}</select>
+      <button class="primary" id="mt-go">예측</button></div>
+    <div id="mt-out"></div>
+    <h3 style="margin-top:12px">최근 예측</h3><div class="scroll"><table id="ml-preds"></table></div>
+    <h3 style="margin-top:12px">변경 이력</h3>${m.history.map(changeItem).join('')||'<span class="muted">없음</span>'}`;
+  $('#ml-view').querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{
+    if(!confirm(`${name} 를 ${b.dataset.act} 로 적용할까요? 바로 모든 호출에 반영됩니다.`)) return;
+    try{ await api(`/admin/api/ml/models/${encodeURIComponent(name)}/active?version=${encodeURIComponent(b.dataset.act)}`, {method:'POST'}); loadMl(); }
+    catch(e){ fail($('#mt-out'), e); }
+  });
+  $('#mv-go').onclick = async () => {
+    try{
+      await api(`/admin/api/ml/models/${encodeURIComponent(name)}/versions`, {method:'POST', body:JSON.stringify({
+        version:$('#mv-ver').value.trim(), kind:'http', endpoint:$('#mv-url').value.trim(), note:$('#mv-note').value, activate:$('#mv-act').checked})});
+      loadMl();
+    }catch(e){ fail($('#mv-msg'), e); }
+  };
+  $('#mt-go').onclick = async () => {
+    const features = {};
+    $('#ml-view').querySelectorAll('[data-f]').forEach(i=>{ if(i.value!=='') features[i.dataset.f] = i.value; });
+    try{
+      const p = await api(`/admin/api/ml/models/${encodeURIComponent(name)}/predict`, {method:'POST', body:JSON.stringify({features, version:$('#mt-ver').value})});
+      $('#mt-out').innerHTML = `<div class="msg ok"><b>${esc(p.output_name)} = ${esc(p.prediction)}${esc(p.unit)}</b> · ${esc(p.version)}${p.builtin?' (예시 산식)':''} · ${p.ms}ms · #${p.prediction_id}</div>`
+        + (p.factors||[]).map(f=>`<span class="tag">${esc(f.name)} ${esc(f.effect)}</span>`).join('');
+      loadPreds(name);
+    }catch(e){ fail($('#mt-out'), e); }
+  };
+  loadPreds(name);
 }
-async function loadPrompts(){
-  const r = await fetch('/admin/api/prompts',{headers:H()});
-  if(!await guard(r,$('#plist'))) return;
-  const ps = await r.json();
-  $('#plist').innerHTML = ps.map(p=>`<div style="margin-bottom:12px"><b>${p.name}</b>
-    <span class="muted">${p.description||''}</span><br>
-    ${p.versions.map(v=>`<button onclick="showPrompt('${p.name}','${v}')"
-      ${v===p.active?'class="primary"':''}>${v}${v===p.active?' ✓':''}</button>`).join(' ')}
-    ${p.versions.filter(v=>v!==p.active).map(v=>
-      `<button onclick="setActive('${p.name}','${v}')">${v} 적용</button>`).join(' ')}</div>`).join('');
+async function loadPreds(name){
+  try{
+    const rows = await api('/admin/api/ml/predictions?limit=30&model='+encodeURIComponent(name));
+    $('#ml-preds').innerHTML = '<tr><th>#</th><th>시각</th><th>버전</th><th>결과</th><th>실제값</th><th>호출</th></tr>'
+      + rows.map(r=>`<tr><td>${r.id}</td><td>${esc(ts(r.ts).slice(5))}</td><td>${esc(r.version)}</td>
+        <td class="${r.ok?'':'bad'}">${r.ok?esc(r.prediction):esc(r.error)}</td><td>${r.actual??'-'}</td>
+        <td class="sub">${esc(r.user_id)} ${esc(r.request_id)}</td></tr>`).join('');
+  }catch(e){ fail($('#ml-preds'), e); }
 }
-async function showPrompt(name,v){
-  const j = await (await fetch(`/admin/api/prompts/${name}/${v}`,{headers:H()})).json();
-  $('#pbody').textContent = `# system\n${j.system}\n# user\n${j.user}`;
+$('#ml-new-go').onclick = async () => {
+  let obj; try{ obj = JSON.parse($('#ml-new').value); }catch(e){ return fail($('#ml-new-msg'), 'JSON 형식 오류: '+e.message); }
+  try{ await api('/admin/api/ml/models', {method:'POST', body:JSON.stringify(obj)}); curMl = obj.name;
+       $('#ml-new-msg').innerHTML = '<span class="ok">등록됨 · 이제 버전(서버 주소)을 등록하세요</span>'; loadMl(); }
+  catch(e){ fail($('#ml-new-msg'), e); }
+};
+
+/* ───────── 보안·운영 ───────── */
+function renderAlerts(list){
+  if(!list || !list.length) return '<div class="tag ok">알림 없음</div>';
+  return list.map(a=>`<div class="cite" style="border-color:${a.level==='critical'?'var(--bad)':'var(--warn)'}">
+    <b class="${a.level==='critical'?'bad':'warn'}">${a.level==='critical'?'심각':'주의'}</b> ${esc(a.message)}
+    <span class="sub">값 ${esc(a.value)} / 기준 ${esc(a.threshold)}</span></div>`).join('');
 }
-async function setActive(name,v){
-  await fetch(`/admin/api/prompts/${name}/active?version=${v}`,{method:'POST',headers:H()});
-  loadPrompts();
+async function loadSec(){
+  try{
+    const [s, al] = await Promise.all([api('/admin/api/security'), api('/admin/api/alerts')]);
+    const on = (b, t='켜짐', f='꺼짐') => `<span class="tag ${b?'ok':'warn'}">${b?t:f}</span>`;
+    const lim = (v, by) => `${v||'제한 없음'}${Object.keys(by||{}).length?' · 역할별 '+esc(JSON.stringify(by)):''}`;
+    $('#sec-body').innerHTML = `<table>
+      <tr><th>인증 방식</th><td><b>${esc(s.auth_mode)}</b> <span class="sub">token=계정 토큰 · jwt=SSO · both=둘 다</span></td></tr>
+      <tr><th>SSO(JWT)</th><td>공유키 ${on(s.jwt.hs_key,'설정됨','없음')} 공개키 ${on(s.jwt.public_key,'설정됨','없음')}
+        <div class="sub">발급자 ${esc(s.jwt.issuer||'-')} · 대상 ${esc(s.jwt.audience||'-')} · 역할 클레임 ${esc(s.jwt.role_claim)} · 매핑 ${esc(JSON.stringify(s.jwt.role_map))}</div></td></tr>
+      <tr><th>역할</th><td>${s.roles.map(r=>`<span class="tag">${esc(r)}</span>`).join('')}</td></tr>
+      <tr><th>저장 암호화</th><td>${on(s.encryption.enabled)} <span class="sub">${esc(s.encryption.fields.join(' · '))}</span></td></tr>
+      <tr><th>개인정보 마스킹</th><td>${on(s.masking)}</td></tr>
+      <tr><th>분당 요청</th><td>${lim(s.rate_limit.per_minute, s.rate_limit.by_role)}</td></tr>
+      <tr><th>하루 토큰</th><td>${lim(s.rate_limit.daily_tokens, s.rate_limit.daily_by_role)}
+        <div class="sub">기동 후 거절: 요청 ${s.rate_limit.rejected_since_start.rate} · 한도 ${s.rate_limit.rejected_since_start.quota}</div></td></tr>
+      <tr><th>외부 호출 허용</th><td>${s.http_allowlist.map(u=>`<span class="tag">${esc(u)}</span>`).join('')}</td></tr>
+      <tr><th>알림 기준</th><td class="sub">최근 ${s.alerts.window_min}분 · 폴백 ${s.alerts.degraded_rate*100}% · p95 ${s.alerts.p95_ms}ms · 👎 ${s.alerts.negative_rate*100}% · 웹훅 ${s.alerts.webhook?'설정됨':'없음'}</td></tr>
+    </table>`;
+    $('#sec-alerts').innerHTML = renderAlerts(al);
+    $('#sec-ret').textContent = `사용 이력 ${s.retention.audit_days||'무기한'}일 · 대화 메모리 ${s.retention.memory_days||'무기한'}일 보관 (하루 한 번 자동 정리)`;
+  }catch(e){ fail($('#sec-body'), e); }
 }
+$('#sec-purge').onclick = async () => {
+  if(!confirm('보관 기간이 지난 이력을 지금 지울까요? 되돌릴 수 없습니다.')) return;
+  try{ const r = await api('/admin/api/security/purge', {method:'POST'});
+       $('#sec-purge-msg').innerHTML = `<span class="ok">삭제: ${esc(Object.entries(r.deleted).map(([k,v])=>k+' '+v).join(' · '))}</span>`; }
+  catch(e){ fail($('#sec-purge-msg'), e); }
+};
+
+/* ───────── 품질 평가 ───────── */
+async function loadEval(){
+  try{
+    const [sets, runs] = await Promise.all([api('/admin/api/eval/sets'), api('/admin/api/eval/runs')]);
+    if(!promptInfo.length) promptInfo = await api('/admin/api/prompts');
+    $('#ev-sets').innerHTML = sets.map(s=>`<div class="item"><b>${esc(s.name)}</b> <span class="sub">${s.cases}문항</span>
+      ${s.available?'':`<span class="tag warn">지금 색인에 이 질문셋의 문서가 없음</span>`}
+      <div class="sub">${esc(s.description)}</div><button class="sm primary" data-run="${esc(s.name)}">실행</button></div>`).join('');
+    $('#ev-sets').querySelectorAll('[data-run]').forEach(b=>b.onclick=()=>runEval(b.dataset.run, b));
+    $('#ev-pins').innerHTML = '<span class="sub">이번 실행만 바꿀 버전:</span>' + promptInfo.map(p=>`<label class="inline">${esc(p.name)}
+      <select data-pin="${esc(p.name)}"><option value="">적용 버전(${esc(p.active)})</option>${p.versions.filter(v=>v!==p.active).map(v=>`<option>${esc(v)}</option>`).join('')}</select></label>`).join('');
+    renderRuns(runs);
+  }catch(e){ fail($('#ev-sets'), e); }
+}
+function renderRuns(runs){
+  $('#ev-runs').innerHTML = '<tr><th>#</th><th>시각</th><th>질문셋</th><th>통과</th><th>체크</th><th>평균ms</th><th>바꾼 버전</th></tr>'
+    + runs.map(r=>`<tr class="click" data-id="${r.id}"><td>${r.id}</td><td>${esc(ts(r.ts).slice(5))}</td><td>${esc(r.eval_set)}<div class="sub">${esc(r.llm_mode)}</div></td>
+      <td class="${r.passed===r.cases?'ok':'bad'}">${r.passed}/${r.cases}</td><td>${r.checks_ok}/${r.checks}</td><td>${Math.round(r.avg_ms)}</td>
+      <td>${esc(Object.entries(r.overrides||{}).map(([k,v])=>k+'='+v).join(', ')||'-')}</td></tr>`).join('');
+  $('#ev-runs').querySelectorAll('tr.click').forEach(tr=>tr.onclick=async()=>renderEvalResult(await api('/admin/api/eval/runs/'+tr.dataset.id)));
+}
+async function runEval(name, btn){
+  const overrides = {}; $('#ev-pins').querySelectorAll('select').forEach(s=>{ if(s.value) overrides[s.dataset.pin]=s.value; });
+  btn.disabled = true; $('#ev-result').innerHTML = '<span class="muted">실행 중… (실제 모델이면 문항당 수 초~수십 초)</span>';
+  try{ renderEvalResult(await api('/admin/api/eval/run',{method:'POST',body:JSON.stringify({eval_set:name, overrides})}));
+       renderRuns(await api('/admin/api/eval/runs')); }
+  catch(e){ fail($('#ev-result'), e); }
+  btn.disabled = false;
+}
+function renderEvalResult(s){
+  $('#ev-result').innerHTML = `<div class="${s.passed===s.cases?'ok':'bad'}"><b>${esc(s.eval_set)}</b> 통과 ${s.passed}/${s.cases} · 체크 ${s.checks_ok}/${s.checks} · 평균 ${Math.round(s.avg_ms)}ms · ${esc(s.llm_mode)}</div>
+    <table style="margin-top:6px"><tr><th>ID</th><th>결과</th><th>질문</th><th>실패 항목</th></tr>${s.results.map(r=>`<tr>
+      <td>${esc(r.id)}</td><td class="${r.passed?'ok':'bad'}">${r.passed?'PASS':'FAIL'}</td>
+      <td>${esc(r.question)}<details><summary class="sub">답변</summary><pre>${esc(r.answer)}</pre></details></td>
+      <td>${esc(r.checks.filter(c=>!c.ok).map(c=>c.name).join(', ')||'-')}</td></tr>`).join('')}</table>`;
+}
+$('#ev-bad').onclick = () => { $('#lf-score').value='-1'; showTab('logs'); };
+
+/* ───────── 학습 데이터 ───────── */
+function ftQuery(){ const p = new URLSearchParams({min_score:'1'}); if($('#ft-wf').value) p.set('workflow',$('#ft-wf').value); return p; }
+async function loadFt(){ $('#ft-out').innerHTML = ''; }
+$('#ft-preview').onclick = async () => {
+  try{
+    const j = await api('/admin/api/finetune/preview?'+ftQuery());
+    $('#ft-out').innerHTML = `<div class="msg">내보낼 수 있는 대화 <b>${j.count}</b>건 (앞 5건 미리보기)</div>`
+      + j.samples.map(s=>`<div class="item"><span class="tag">${esc(s.meta.workflow)}</span><span class="tag">${esc(s.meta.model||'-')}</span>
+        <div><b>Q</b> ${esc(s.messages[0].content)}</div><div class="muted"><b>A</b> ${esc(s.messages[1].content.slice(0,300))}</div></div>`).join('');
+  }catch(e){ fail($('#ft-out'), e); }
+};
+$('#ft-export').onclick = () => download('/admin/api/finetune/export.jsonl?'+ftQuery(), 'finetune.jsonl');
+
+/* ───────── 워크플로우 · 지식베이스 · 변경 이력 ───────── */
 async function loadFlows(){
-  const r = await fetch('/admin/api/workflows',{headers:H()});
-  if(!await guard(r,$('#flist'))) return;
-  const ws = await r.json();
-  $('#flist').innerHTML = ws.map(w=>`<div style="margin-bottom:10px">
-    <button onclick="showFlow('${w.name}')"><b>${w.name}</b></button>
-    <div class="muted" style="font-size:12px">${w.description}</div>
-    <div>${w.steps.map(s=>`<span class="tag">${s.id}:${s.type}</span>`).join('')}</div></div>`).join('');
-}
-async function showFlow(name){
-  $('#fbody').textContent = await (await fetch(`/admin/api/workflows/${name}/source`,{headers:H()})).text();
+  try{
+    const ws = await api('/admin/api/workflows');
+    $('#flist').innerHTML = ws.map(w=>`<div class="item"><button class="sm" data-f="${esc(w.name)}"><b>${esc(w.name)}</b></button>
+      <div class="sub">${esc(w.description)}</div><div>${w.steps.map(s=>`<span class="tag">${esc(s.id)}:${esc(s.type)}</span>`).join('')}</div></div>`).join('');
+    $('#flist').querySelectorAll('[data-f]').forEach(b=>b.onclick=async()=>{ $('#fbody').textContent = await api(`/admin/api/workflows/${encodeURIComponent(b.dataset.f)}/source`); });
+  }catch(e){ fail($('#flist'), e); }
 }
 async function loadKb(){
-  const r = await fetch('/admin/api/kb',{headers:H()});
-  if(!await guard(r,$('#kblist'))) return;
-  const kb = await r.json();
-  $('#kblist').innerHTML = Object.entries(kb).map(([k,v])=>
-    `<div><b>${k}</b> <span class="muted">${v} 청크</span></div>`).join('')
-    || '<span class="muted">외부 RAG 제품 모드에서는 비어 있습니다</span>';
+  try{
+    const kb = await api('/admin/api/kb');
+    $('#kblist').innerHTML = Object.entries(kb).map(([k,v])=>`<div><b>${esc(k)}</b> <span class="muted">${v} 청크</span></div>`).join('')
+      || '<span class="muted">외부 RAG 제품 모드에서는 비어 있습니다</span>';
+  }catch(e){ fail($('#kblist'), e); }
 }
 $('#reload-all').onclick = async () => {
-  const j = await (await fetch('/admin/api/reload',{method:'POST',headers:H()})).json();
-  alert(`재색인 ${j.chunks} 청크 · 워크플로우 ${j.workflows}개`); loadKb();
+  try{ const j = await api('/admin/api/reload',{method:'POST'}); alert(`재색인 ${j.chunks} 청크 · 워크플로우 ${j.workflows}개`); loadKb(); }
+  catch(e){ fail($('#kblist'), e); }
 };
-$('#reload-logs').onclick = loadLogs;
+async function loadChanges(){
+  try{
+    const k = $('#ch-kind').value;
+    const rows = await api('/admin/api/changes'+(k?'?kind='+encodeURIComponent(k):''));
+    $('#ch-table').innerHTML = '<tr><th>시각</th><th>사용자</th><th>구분</th><th>대상</th><th>내용</th></tr>'
+      + rows.map(c=>`<tr><td>${esc(ts(c.ts))}</td><td>${esc(c.user_id)}</td><td><span class="tag">${esc(c.kind)}</span></td>
+        <td>${esc(c.target)}</td><td>${esc(changeText(c))}</td></tr>`).join('');
+  }catch(e){ fail($('#ch-table'), e); }
+}
+$('#ch-go').onclick = loadChanges;
 
 (async()=>{
   loadMyWorkflows();
   try{
     const j = await (await fetch('/readyz')).json();
-    $('#health').innerHTML = `<span class="tag ${j.llm.ok?'ok':'warn'}">LLM ${j.llm.mode}${j.llm.breaker_open?' · 차단중':''}</span>
-      <span class="tag">RAG ${j.rag.mode} · ${j.rag.chunks??'-'}청크</span>`;
+    $('#health').innerHTML = `<span class="tag ${j.llm.ok?'ok':'warn'}">LLM ${esc(j.llm.mode)}${j.llm.breaker_open?' · 차단중':''}</span>
+      <span class="tag">RAG ${esc(j.rag.mode)} · ${esc(j.rag.chunks??'-')}청크</span>`;
   }catch{}
 })();
 </script>
