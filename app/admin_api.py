@@ -1,0 +1,589 @@
+"""관리자 API (운영 콘솔 /admin 이 쓰는 것). 모두 admin 역할만.
+
+  대시보드     GET  /admin/api/overview
+  사용 이력    GET  /admin/api/logs · /logs.csv · /logs/{id}
+  응답 품질    GET  /admin/api/quality
+  프롬프트     GET  /admin/api/prompts · /prompts/{name}/{version} · /diff · /history
+               POST /admin/api/prompts/{name}/versions · /active · /{version}/test
+  모델         GET  /admin/api/models        PUT /admin/api/models/{purpose}
+  품질 평가    GET  /admin/api/eval/sets · /eval/runs · /eval/runs/{id}   POST /admin/api/eval/run
+  학습 데이터  GET  /admin/api/finetune/preview · /finetune/export.jsonl
+  변경 이력    GET  /admin/api/changes
+  운영         GET  /admin/api/workflows · /workflows/{name}/source · /kb   POST /admin/api/reload
+  업무 규칙    GET  /admin/api/rules · /rules/{id} · /rules/hits    PUT /rules/{id}
+               POST /admin/api/rules/{id}/enabled · /rules/{id}/reset · /rules/test   DELETE /rules/{id}
+  ML 모델      GET  /admin/api/ml/models · /ml/predictions · /ml/models/{name}/metrics
+               POST /admin/api/ml/models · /ml/models/{name}/versions · /active · /predict
+  보안·알림    GET  /admin/api/security · /alerts      POST /admin/api/security/purge
+
+관리자가 바꾼 내용(프롬프트·모델·규칙·ML·평가·내보내기)은 모두 change_log 에 남는다.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import time
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse, Response
+from pydantic import BaseModel, Field
+
+from . import alerts, crypto, evaluation, limits, routing, store
+from .config import settings
+from .deps import admin_only
+from .llm import LLMError, get_llm
+from .ml import MLError, get_ml
+from .prompts import PromptError, get_prompts
+from .rag import get_rag
+from .rules import RuleError, get_rules
+from .security import User, roles
+from .workflow import get_workflows
+
+router = APIRouter(prefix="/admin/api", tags=["admin"])
+Admin = Annotated[User, Depends(admin_only)]
+
+
+# --------------------------------------------------------------------------
+# 대시보드
+# --------------------------------------------------------------------------
+
+
+@router.get("/overview")
+async def overview(user: Admin) -> dict:
+    llm = await get_llm().health()
+    kb = get_rag().knowledge_bases()
+    return {
+        "alerts": await alerts.check(),
+        "window": {"minutes": settings.alert_window_min, **store.window_stats(settings.alert_window_min)},
+        "stats": store.stats(),
+        "quality": store.quality()["groups"][:10],
+        "llm": {k: llm.get(k) for k in ("mode", "ok", "models", "error", "breaker_open", "routing",
+                                        "calls", "errors", "tokens")},
+        "rag": {"mode": settings.rag_mode, "knowledge_bases": kb},
+        "workflows": get_workflows().names(),
+        "changes": store.changes(limit=10),
+    }
+
+
+# --------------------------------------------------------------------------
+# 사용 이력
+# --------------------------------------------------------------------------
+
+
+def _filters(user: str | None, workflow: str | None, since: str | None, until: str | None,
+             degraded: bool, q: str | None, prompt: str | None, score: int | None) -> dict[str, Any]:
+    if until and len(until) == 10:      # 날짜만 오면 그날 끝까지 포함
+        until = until + "T99"
+    return {"user": user, "workflow": workflow, "since": since, "until": until,
+            "degraded": degraded, "q": (q or "").strip()[:100] or None, "prompt": prompt, "score": score}
+
+
+@router.get("/logs")
+def logs(user: Admin, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
+         u: str | None = Query(None, alias="user"), workflow: str | None = None,
+         since: str | None = None, until: str | None = None, degraded: bool = False,
+         q: str | None = None, prompt: str | None = None, score: int | None = Query(None, ge=-1, le=1)) -> dict:
+    return store.search_logs(_filters(u, workflow, since, until, degraded, q, prompt, score), limit, offset)
+
+
+_CSV_COLS = ["ts", "request_id", "user_id", "user_role", "workflow", "model", "prompt_versions",
+             "question", "answer", "citations", "masked", "degraded", "prompt_tokens",
+             "completion_tokens", "latency_ms", "feedback"]
+
+
+def _cell(v: Any) -> str:
+    s = json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else ("" if v is None else str(v))
+    # 엑셀 수식 주입 방지: =, +, -, @ 로 시작하면 앞에 ' 를 붙인다
+    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+
+
+@router.get("/logs.csv")
+def logs_csv(user: Admin, u: str | None = Query(None, alias="user"), workflow: str | None = None,
+             since: str | None = None, until: str | None = None, degraded: bool = False,
+             q: str | None = None, prompt: str | None = None,
+             score: int | None = Query(None, ge=-1, le=1)) -> Response:
+    rows = store.search_logs(_filters(u, workflow, since, until, degraded, q, prompt, score), 5000, 0)["rows"]
+    for r in rows:
+        r["citations"] = sorted({c.get("doc_id") for c in r.get("citations") or []})
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(_CSV_COLS)
+    for r in rows:
+        w.writerow([_cell(r.get(c)) for c in _CSV_COLS])
+    store.log_change(user.id, "audit", "logs", "export_csv", {"rows": len(rows)})
+    return Response(("﻿" + buf.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="ai-usage-log.csv"'})
+
+
+@router.get("/logs/{request_id}")
+def log_detail(request_id: str, user: Admin) -> dict:
+    r = store.log_detail(request_id)
+    if r is None:
+        raise HTTPException(404, "없는 요청 ID")
+    return r
+
+
+@router.get("/stats")
+def stats(user: Admin) -> dict:
+    return store.stats()
+
+
+@router.get("/quality")
+def quality(user: Admin, since: str | None = None) -> dict:
+    return store.quality(since)
+
+
+# --------------------------------------------------------------------------
+# 프롬프트 (버전관리)
+#   주의: /{name}/diff, /{name}/history 를 /{name}/{version} 보다 먼저 선언해야 한다
+# --------------------------------------------------------------------------
+
+
+class NewVersion(BaseModel):
+    system: str = Field("", max_length=20_000)
+    user: str = Field("", max_length=20_000)
+    note: str = Field("", max_length=500)
+    activate: bool = False
+
+
+class PromptTest(BaseModel):
+    variables: dict[str, str] = Field(default_factory=dict)
+    purpose: str = "answer"
+    max_tokens: int = Field(400, ge=16, le=2048)
+
+
+@router.get("/prompts")
+def prompts(user: Admin) -> list[dict]:
+    return get_prompts().info()
+
+
+@router.get("/prompts/{name}/diff", response_class=PlainTextResponse)
+def prompt_diff(name: str, a: str, b: str, user: Admin) -> str:
+    try:
+        return get_prompts().diff(name, a, b) or "(차이 없음)"
+    except KeyError:
+        raise HTTPException(404, "없는 프롬프트/버전") from None
+
+
+@router.get("/prompts/{name}/history")
+def prompt_history(name: str, user: Admin) -> list[dict]:
+    return store.changes(kind="prompt", target=name, limit=100)
+
+
+@router.get("/prompts/{name}/{version}")
+def prompt_body(name: str, version: str, user: Admin) -> dict:
+    try:
+        p = get_prompts().get(name, version)
+    except KeyError:
+        raise HTTPException(404, "없는 프롬프트/버전") from None
+    return {"name": p.name, "version": p.version, "system": p.system, "user": p.user,
+            "active": get_prompts().active(name) == version}
+
+
+@router.post("/prompts/{name}/versions")
+def prompt_create(name: str, body: NewVersion, user: Admin) -> dict:
+    reg = get_prompts()
+    try:
+        out = reg.create_version(name, body.system, body.user, body.note, user.id)
+    except KeyError:
+        raise HTTPException(404, f"없는 프롬프트: {name}") from None
+    except PromptError as e:
+        raise HTTPException(400, str(e)) from None
+    if body.activate:
+        out["previous"] = reg.set_active(name, out["version"], user.id)
+        out["active"] = out["version"]
+    return out
+
+
+@router.post("/prompts/{name}/active")
+def prompt_activate(name: str, version: Annotated[str, Query()], user: Admin) -> dict:
+    try:
+        before = get_prompts().set_active(name, version, user.id)
+    except KeyError:
+        raise HTTPException(404, f"{name} 에 {version} 버전이 없습니다") from None
+    return {"ok": True, "name": name, "active": version, "previous": before}
+
+
+@router.post("/prompts/{name}/{version}/test")
+async def prompt_test(name: str, version: str, body: PromptTest, user: Admin) -> dict:
+    """적용하지 않고 이 버전으로 한 번 돌려 본다 (이력에 남지 않음)."""
+    try:
+        p, msgs = get_prompts().render(name, version, **body.variables)
+    except KeyError:
+        raise HTTPException(404, "없는 프롬프트/버전") from None
+    t0 = time.perf_counter()
+    try:
+        res = await get_llm().chat(msgs, purpose=body.purpose, temperature=0.2, max_tokens=body.max_tokens)
+    except LLMError as e:
+        raise HTTPException(502, f"모델 호출 실패: {e}") from None
+    return {"name": name, "version": p.version, "output": res.text, "model": res.model,
+            "ms": round((time.perf_counter() - t0) * 1000, 1),
+            "tokens": res.prompt_tokens + res.completion_tokens, "messages": msgs}
+
+
+# --------------------------------------------------------------------------
+# 모델 (LLM 버전관리)
+# --------------------------------------------------------------------------
+
+
+class RouteChange(BaseModel):
+    model: str | None = Field(None, max_length=200)
+    force: bool = False   # 엔진 목록에 없어도 강제로 (엔진에 모델을 나중에 올릴 때)
+
+
+async def _engine_models() -> tuple[bool, list[str], str | None]:
+    if settings.llm_mode == "mock":
+        return True, ["mock-generator"], None
+    h = await get_llm().health()
+    return bool(h.get("ok")), list(h.get("models") or []), h.get("error")
+
+
+@router.get("/models")
+async def models(user: Admin) -> dict:
+    ok, ids, err = await _engine_models()
+    return {"mode": settings.llm_mode, "engine_url": settings.llm_base_url if settings.llm_mode != "mock" else None,
+            "engine_ok": ok, "engine_error": err, "engine_models": ids,
+            "routes": routing.routes(), "history": store.changes(kind="model", limit=50)}
+
+
+@router.put("/models/{purpose}")
+async def model_route(purpose: str, body: RouteChange, user: Admin) -> dict:
+    if purpose not in routing.PURPOSES:
+        raise HTTPException(404, f"없는 용도: {purpose}")
+    target = (body.model or "").strip()
+    if target and settings.llm_mode != "mock" and not body.force:
+        ok, ids, err = await _engine_models()
+        if ok and target not in ids:
+            raise HTTPException(400, f"서빙 엔진에 없는 모델입니다: {target} (엔진에 먼저 올리거나 강제 적용)")
+    return routing.set_route(purpose, target or None, user.id)
+
+
+# --------------------------------------------------------------------------
+# 품질 평가
+# --------------------------------------------------------------------------
+
+
+class EvalRun(BaseModel):
+    eval_set: str = Field(..., max_length=100)
+    overrides: dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/eval/sets")
+def eval_sets(user: Admin) -> list[dict]:
+    return evaluation.list_sets()
+
+
+@router.post("/eval/run")
+async def eval_run(body: EvalRun, user: Admin) -> dict:
+    try:
+        return await evaluation.run_set(body.eval_set, body.overrides, user_id=user.id)
+    except KeyError as e:
+        raise HTTPException(404, f"없는 질문셋 또는 프롬프트 버전: {e}") from None
+
+
+@router.get("/eval/runs")
+def eval_runs(user: Admin) -> list[dict]:
+    return store.eval_runs()
+
+
+@router.get("/eval/runs/{run_id}")
+def eval_run_detail(run_id: int, user: Admin) -> dict:
+    r = store.eval_run_detail(run_id)
+    if r is None:
+        raise HTTPException(404, "없는 실행 기록")
+    return r
+
+
+# --------------------------------------------------------------------------
+# 파인튜닝 학습 데이터
+# --------------------------------------------------------------------------
+
+
+def _finetune_items(min_score: int, workflow: str | None) -> list[dict]:
+    rows = store.finetune_rows(min_score, workflow)
+    return [{"messages": [{"role": "user", "content": r["question"]},
+                          {"role": "assistant", "content": r["answer"]}],
+             "meta": {"request_id": r["request_id"], "workflow": r["workflow"], "model": r["model"],
+                      "prompt_versions": json.loads(r["prompt_versions"] or "[]"), "ts": r["ts"]}}
+            for r in rows if (r["question"] or "").strip() and (r["answer"] or "").strip()]
+
+
+@router.get("/finetune/preview")
+def finetune_preview(user: Admin, min_score: int = Query(1, ge=-1, le=1), workflow: str | None = None) -> dict:
+    items = _finetune_items(min_score, workflow)
+    return {"count": len(items), "samples": items[:5]}
+
+
+@router.get("/finetune/export.jsonl")
+def finetune_export(user: Admin, min_score: int = Query(1, ge=-1, le=1), workflow: str | None = None) -> Response:
+    items = _finetune_items(min_score, workflow)
+    body = "\n".join(json.dumps(i, ensure_ascii=False) for i in items) + ("\n" if items else "")
+    store.log_change(user.id, "finetune", workflow or "all", "export", {"rows": len(items), "min_score": min_score})
+    return Response(body.encode("utf-8"), media_type="application/jsonl",
+                    headers={"Content-Disposition": 'attachment; filename="finetune.jsonl"'})
+
+
+# --------------------------------------------------------------------------
+# 변경 이력 · 운영
+# --------------------------------------------------------------------------
+
+
+@router.get("/changes")
+def changes(user: Admin, kind: str | None = None, limit: int = Query(100, ge=1, le=500)) -> list[dict]:
+    return store.changes(kind=kind, limit=limit)
+
+
+@router.get("/workflows")
+def workflows(user: Admin) -> list[dict]:
+    return get_workflows().info()
+
+
+@router.get("/workflows/{name}/source", response_class=PlainTextResponse)
+def workflow_source(name: str, user: Admin) -> str:
+    try:
+        wf = get_workflows().get(name)
+    except KeyError:
+        raise HTTPException(404, "없는 워크플로우") from None
+    return wf.path.read_text(encoding="utf-8") if wf.path else ""
+
+
+@router.post("/reload")
+def reload(user: Admin) -> dict:
+    """문서 재색인 + 프롬프트/워크플로우 다시 읽기. 배포 없이 흐름을 바꿀 때 쓴다."""
+    chunks = get_rag().reindex()
+    get_prompts().reload()
+    get_rules().reload()
+    get_ml().reload()
+    n = get_workflows().reload()
+    store.log_change(user.id, "ops", "all", "reload", {"chunks": chunks, "workflows": n})
+    return {"ok": True, "chunks": chunks, "workflows": n}
+
+
+@router.get("/kb")
+def kb(user: Admin) -> dict:
+    return get_rag().knowledge_bases()
+
+
+
+# --------------------------------------------------------------------------
+# 업무 규칙 (Rule 엔진)
+#   주의: /rules/hits, /rules/test 를 /rules/{rule_id} 보다 먼저 선언
+# --------------------------------------------------------------------------
+
+
+class RuleTest(BaseModel):
+    stage: str | None = Field(None, pattern="^(input|output)$")   # guard 시험
+    workflow: str = Field("rag_qa", max_length=100)
+    text: str = Field("", max_length=8000)
+    ruleset: str | None = Field(None, max_length=100)              # decision 시험
+    facts: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/rules")
+def rules_list(user: Admin) -> dict:
+    book = get_rules()
+    hits = store.rule_hit_counts(30)
+    items = [{**r, "hits_30d": hits.get(r["id"], {})} for r in book.list()]
+    return {"rules": items, "rulesets": book.rulesets}
+
+
+@router.get("/rules/hits")
+def rules_hits(user: Admin, rule_id: str | None = None, limit: int = Query(100, ge=1, le=500)) -> list[dict]:
+    return store.recent_rule_hits(limit, rule_id)
+
+
+@router.post("/rules/test")
+def rules_test(body: RuleTest, user: Admin) -> dict:
+    """저장된 규칙을 바꾸지 않고 시험해 본다 (이력에 남지 않음)."""
+    book = get_rules()
+    if body.ruleset:
+        try:
+            return {"type": "decision", **book.decide(body.ruleset, body.facts)}
+        except KeyError:
+            raise HTTPException(404, f"없는 ruleset: {body.ruleset}") from None
+    if not body.stage:
+        raise HTTPException(400, "stage(input|output) 또는 ruleset 을 주세요")
+    g = book.apply_guards(body.stage, body.text, body.workflow)
+    return {"type": "guard", "blocked": g.blocked, "message": g.message, "text": g.text, "hits": g.hits}
+
+
+@router.get("/rules/{rule_id}")
+def rule_get(rule_id: str, user: Admin) -> dict:
+    try:
+        r = get_rules().get(rule_id)
+    except KeyError:
+        raise HTTPException(404, "없는 규칙") from None
+    return {**r, "history": store.changes(kind="rule", target=rule_id, limit=50)}
+
+
+@router.put("/rules/{rule_id}")
+def rule_save(rule_id: str, body: dict[str, Any], user: Admin) -> dict:
+    if body.get("id", rule_id) != rule_id:
+        raise HTTPException(400, "주소의 id 와 본문의 id 가 다릅니다")
+    clean = {k: v for k, v in body.items() if k not in ("source", "version", "changed_by", "changed_at",
+                                                        "hits_30d", "history")}
+    clean["id"] = rule_id
+    try:
+        return get_rules().save(clean, user.id)
+    except RuleError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.post("/rules/{rule_id}/enabled")
+def rule_enable(rule_id: str, value: bool, user: Admin) -> dict:
+    try:
+        return get_rules().set_enabled(rule_id, value, user.id)
+    except KeyError:
+        raise HTTPException(404, "없는 규칙") from None
+
+
+@router.post("/rules/{rule_id}/reset")
+def rule_reset(rule_id: str, user: Admin) -> dict:
+    try:
+        return get_rules().reset(rule_id, user.id)
+    except KeyError:
+        raise HTTPException(404, "배포 기본 규칙만 되돌릴 수 있습니다") from None
+
+
+@router.delete("/rules/{rule_id}")
+def rule_delete(rule_id: str, user: Admin) -> dict:
+    try:
+        return {"ok": True, "how": get_rules().delete(rule_id, user.id)}
+    except KeyError:
+        raise HTTPException(404, "없는 규칙") from None
+
+
+# --------------------------------------------------------------------------
+# ML 모델 연계
+# --------------------------------------------------------------------------
+
+
+class NewModel(BaseModel):
+    name: str = Field(..., max_length=40)
+    description: str = Field("", max_length=500)
+    task: str = Field("regression", max_length=40)
+    output: dict[str, Any] = Field(default_factory=dict)
+    features: list[dict[str, Any]] = Field(..., max_length=100)
+
+
+class NewMLVersion(BaseModel):
+    version: str = Field(..., max_length=30)
+    kind: str = Field("http", pattern="^(http|builtin)$")
+    endpoint: str = Field("", max_length=500)
+    handler: str = Field("", max_length=100)
+    note: str = Field("", max_length=500)
+    activate: bool = False
+
+
+class MLTest(BaseModel):
+    features: dict[str, Any] = Field(default_factory=dict)
+    version: str | None = None
+
+
+@router.get("/ml/models")
+def ml_models(user: Admin) -> list[dict]:
+    reg = get_ml()
+    out = []
+    for m in reg.info():
+        m["metrics"] = store.ml_metrics(m["name"])
+        m["history"] = store.changes(kind="ml", target=m["name"], limit=30)
+        out.append(m)
+    return out
+
+
+@router.post("/ml/models")
+def ml_create(body: NewModel, user: Admin) -> dict:
+    try:
+        get_ml().create_model(body.name, body.model_dump(exclude={"name"}), user.id)
+    except MLError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True, "name": body.name}
+
+
+@router.post("/ml/models/{name}/versions")
+def ml_add_version(name: str, body: NewMLVersion, user: Admin) -> dict:
+    reg = get_ml()
+    try:
+        out = reg.add_version(name, body.version, body.model_dump(exclude={"version", "activate"}), user.id)
+        if body.activate:
+            out["previous"] = reg.set_active(name, body.version, user.id)
+    except KeyError:
+        raise HTTPException(404, f"없는 모델: {name}") from None
+    except MLError as e:
+        raise HTTPException(400, str(e)) from None
+    return out
+
+
+@router.post("/ml/models/{name}/active")
+def ml_activate(name: str, version: Annotated[str, Query(max_length=30)], user: Admin) -> dict:
+    try:
+        before = get_ml().set_active(name, version, user.id)
+    except KeyError:
+        raise HTTPException(404, "없는 모델/버전") from None
+    return {"ok": True, "name": name, "active": version, "previous": before}
+
+
+@router.post("/ml/models/{name}/predict")
+async def ml_test(name: str, body: MLTest, user: Admin) -> dict:
+    """시험 호출 (예측 이력에는 admin 호출로 남는다)."""
+    try:
+        return await get_ml().predict(name, body.features, user_id=user.id, request_id="admin-test",
+                                      version=body.version)
+    except KeyError:
+        raise HTTPException(404, "없는 모델/버전") from None
+    except MLError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.get("/ml/predictions")
+def ml_predictions(user: Admin, model: str | None = None, limit: int = Query(100, ge=1, le=500)) -> list[dict]:
+    return store.predictions(model, limit)
+
+
+@router.get("/ml/models/{name}/metrics")
+def ml_model_metrics(name: str, user: Admin) -> list[dict]:
+    return store.ml_metrics(name)
+
+
+# --------------------------------------------------------------------------
+# 보안 · 알림
+# --------------------------------------------------------------------------
+
+
+@router.get("/security")
+def security_status(user: Admin) -> dict:
+    """보안 설정 상태 (값 자체가 아니라 켜졌는지만 보여 준다)."""
+    return {
+        "auth_mode": settings.auth_mode,
+        "jwt": {"hs_key": bool(settings.jwt_secret), "public_key": bool(settings.jwt_public_key),
+                "issuer": settings.jwt_issuer or None, "audience": settings.jwt_audience or None,
+                "role_claim": settings.jwt_role_claim, "role_map": settings.jwt_role_map,
+                "algorithms": settings.jwt_algorithms},
+        "roles": roles(),
+        "encryption": {"enabled": crypto.enabled(),
+                       "fields": ["이력 질문·답변", "대화 메모리", "피드백 의견", "ML 입력값"]},
+        "masking": settings.masking_enabled,
+        "rate_limit": {"per_minute": settings.rate_per_minute, "by_role": settings.rate_per_minute_by_role,
+                       "daily_tokens": settings.daily_token_quota, "daily_by_role": settings.daily_token_quota_by_role,
+                       "rejected_since_start": limits.rejected},
+        "retention": {"audit_days": settings.retention_days_audit, "memory_days": settings.retention_days_memory},
+        "http_allowlist": settings.http_allowlist,
+        "alerts": {"window_min": settings.alert_window_min, "degraded_rate": settings.alert_degraded_rate,
+                   "p95_ms": settings.alert_p95_ms, "negative_rate": settings.alert_negative_rate,
+                   "webhook": bool(settings.alert_webhook_url)},
+    }
+
+
+@router.post("/security/purge")
+def security_purge(user: Admin) -> dict:
+    n = store.purge(settings.retention_days_audit, settings.retention_days_memory)
+    store.log_change(user.id, "ops", "retention", "purge", n)
+    return {"ok": True, "deleted": n}
+
+
+@router.get("/alerts")
+async def alert_list(user: Admin) -> list[dict]:
+    return await alerts.check()

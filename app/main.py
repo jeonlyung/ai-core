@@ -3,48 +3,87 @@
 업무 화면은 /v1/chat 만 알면 된다. RAG 제품 주소도, LLM 서버 주소도 모른다.
 한 요청이 지나가는 순서는 늘 같다.
 
-  인증 → 권한(지식베이스·도구·워크플로우) → 입력 비식별화
-       → 워크플로우 실행 → 출력 마스킹 → 이력 저장 → 응답
+  인증 → 사용량 제한 → 권한(지식베이스·도구·워크플로우) → 입력 비식별화 → 입력 정책(guard)
+       → 워크플로우 실행 → 출력 마스킹 → 출력 정책(guard) → 이력 저장 → 응답
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import time
 import uuid
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
-from . import drafts, store
+from . import alerts, drafts, limits, store
 from . import tools as tools_mod
+from .admin_api import router as admin_router
 from .config import settings
+from .deps import current_user, limited_user
 from .llm import get_llm
-from .prompts import get_prompts
+from .ml import MLError, get_ml
 from .rag import get_rag
-from .schemas import (ChatRequest, ChatResponse, FeedbackRequest, ListingDraftRequest,
-                      ListingDraftResponse, RunRequest)
-from .security import AuthError, User, allowed_kbs, authenticate, deidentify, mask_output
+from .rules import GuardResult, get_rules
+from .schemas import (ActualRequest, ChatRequest, ChatResponse, FeedbackRequest, ListingDraftRequest,
+                      ListingDraftResponse, PredictRequest, RunRequest, StepTrace)
+from .security import User, allowed_kbs, deidentify, mask_output
 from .workflow import Engine, RunResult, get_workflows
 
-app = FastAPI(title=settings.app_name, version="0.1.0")
+log = logging.getLogger("aicore")
+
+
+async def _housekeeping() -> None:
+    """보관 기간 정리(하루 한 번) + 알림 확인(5분마다, 웹훅이 있을 때)."""
+    last_purge = 0.0
+    while True:
+        try:
+            if time.time() - last_purge >= 86_400:
+                n = store.purge(settings.retention_days_audit, settings.retention_days_memory)
+                last_purge = time.time()
+                if any(n.values()):
+                    store.log_change("system", "ops", "retention", "purge", n)
+            if settings.alert_webhook_url:
+                await alerts.notify()
+        except Exception:  # noqa: BLE001  정리 작업 실패가 서비스를 멈추게 하지 않는다
+            log.exception("housekeeping 실패")
+        await asyncio.sleep(300)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_housekeeping())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
+app.include_router(admin_router)
 STATIC = Path(__file__).parent / "static"
 
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+_ADMIN_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+              "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
-def current_user(authorization: Annotated[str | None, Header()] = None) -> User:
-    try:
-        return authenticate(authorization)
-    except AuthError as e:
-        raise HTTPException(401, str(e)) from e
 
-
-def admin_only(user: Annotated[User, Depends(current_user)]) -> User:
-    if user.role != "admin":
-        raise HTTPException(403, "관리자만 접근할 수 있습니다")
-    return user
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    for k, v in _SECURITY_HEADERS.items():
+        resp.headers.setdefault(k, v)
+    if request.url.path == "/admin":
+        resp.headers["Content-Security-Policy"] = _ADMIN_CSP
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # --------------------------------------------------------------------------
@@ -63,20 +102,48 @@ def _prepare(req_workflow: str | None, user: User):
     return wf
 
 
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _guard_input(wf_name: str, text: str) -> GuardResult:
+    """입력 정책. 비식별 처리한 글에 적용한다 (원문 개인정보는 규칙 엔진에도 넘기지 않음)."""
+    return get_rules().apply_guards("input", text, wf_name)
+
+
+def _blocked_run(g: GuardResult) -> RunResult:
+    """입력 정책에 막힌 요청: 워크플로우를 돌리지 않고 안내문으로 답한다."""
+    hit = g.hits[-1]
+    return RunResult(answer=g.message, steps=[StepTrace(
+        id="policy", type="rule", status="blocked", detail=f"[{hit['rule_id']}] {hit['name']}")])
+
+
+def _policy_view(hits: list[dict]) -> list[dict]:
+    return [{k: h[k] for k in ("rule_id", "name", "stage", "action")} for h in hits if h.get("kind") == "guard"]
+
+
 def _finish(
     *, request_id: str, session_id: str, wf_name: str, question_raw: str,
     de_kinds: list[str], res: RunResult, user: User, kbs: list[str], started: float,
-    keep_memory: bool = True,
+    input_guard: GuardResult, keep_memory: bool = True,
 ) -> ChatResponse:
     answer, masked_out = mask_output(res.answer)
+    hits = list(input_guard.hits)
+    blocked = input_guard.blocked
+    if not blocked:
+        og = get_rules().apply_guards("output", answer, wf_name)
+        hits += og.hits
+        blocked = og.blocked
+        answer = og.message if og.blocked else og.text
     resp = ChatResponse(
         request_id=request_id, session_id=session_id, workflow=wf_name, answer=answer,
-        citations=res.citations, steps=res.steps, outputs=res.outputs,
+        citations=[] if blocked else res.citations, steps=res.steps, outputs={} if blocked else res.outputs,
         masked=sorted(set(de_kinds) | set(masked_out)), degraded=res.degraded,
         usage=res.usage, latency_ms=round((time.perf_counter() - started) * 1000, 1),
         model=res.model, prompt_versions=res.prompt_versions,
+        blocked=blocked, policy=_policy_view(hits),
     )
-    if keep_memory:
+    if keep_memory and not input_guard.blocked:
         store.add_memory(session_id, user.id, "user", question_raw[:4000])
         store.add_memory(session_id, user.id, "assistant", answer[:4000])
     store.write_audit({
@@ -90,6 +157,8 @@ def _finish(
         "completion_tokens": resp.usage.completion_tokens, "llm_calls": resp.usage.llm_calls,
         "latency_ms": resp.latency_ms,
     })
+    store.add_rule_hits([{**h, "request_id": request_id, "user_id": user.id, "workflow": wf_name}
+                         for h in hits + res.rule_hits])
     return resp
 
 
@@ -117,72 +186,83 @@ def _inputs(wf, question: str, variables: dict[str, Any],
 
 
 @app.post("/v1/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest, user: Annotated[User, Depends(current_user)]) -> ChatResponse:
+async def chat(req: ChatRequest, user: Annotated[User, Depends(limited_user)]) -> ChatResponse:
     started = time.perf_counter()
+    rid = _new_id()
     wf = _prepare(req.workflow, user)
     kbs = allowed_kbs(user)
     de = deidentify(req.question)  # 모델·외부 제품에 원문 개인정보를 넘기지 않는다
-    ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.variables)
-    res = await Engine(ctx).run(
-        wf, _inputs(wf, de.text, req.variables, hist := _history(req)),
-        history=hist,
-    )
-    return _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
+    g = _guard_input(wf.name, de.text)
+    if g.blocked:
+        res = _blocked_run(g)
+    else:
+        ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.variables, request_id=rid)
+        hist = _history(req)
+        res = await Engine(ctx).run(wf, _inputs(wf, g.text, req.variables, hist), history=hist)
+    return _finish(request_id=rid, session_id=req.session_id,
                    wf_name=wf.name, question_raw=req.question, de_kinds=de.kinds,
-                   res=res, user=user, kbs=kbs, started=started,
+                   res=res, user=user, kbs=kbs, started=started, input_guard=g,
                    keep_memory=req.history is None)
 
 
 @app.post("/v1/chat/stream")
-async def chat_stream(req: ChatRequest, user: Annotated[User, Depends(current_user)]):
-    """SSE. 스텝 진행 상황을 먼저 흘리고 마지막 생성 스텝의 토큰을 이어 보낸다."""
+async def chat_stream(req: ChatRequest, user: Annotated[User, Depends(limited_user)]):
+    """SSE. 스텝 진행 상황을 먼저 흘리고 마지막 생성 스텝의 토큰을 이어 보낸다.
+
+    출력 정책(가림·덧붙임·차단)은 다 만든 뒤에 적용되므로, 화면은 마지막 final 이벤트의 answer 로 바꿔 그려야 한다.
+    """
     started = time.perf_counter()
+    rid = _new_id()
     wf = _prepare(req.workflow, user)
     kbs = allowed_kbs(user)
     de = deidentify(req.question)
-    ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.variables)
+    g = _guard_input(wf.name, de.text)
+    ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.variables, request_id=rid)
 
     async def gen():
-        # 엔진은 따로 돌리고 이벤트는 큐로 받아 그때그때 흘려보낸다.
-        # (다 끝난 뒤 한꺼번에 보내면 스트리밍할 이유가 없다)
-        queue: asyncio.Queue[dict] = asyncio.Queue()
-        done: dict[str, Any] = {}
+        if g.blocked:
+            res = _blocked_run(g)
+            yield _sse({"type": "step", "step": res.steps[0].model_dump()})
+        else:
+            # 엔진은 따로 돌리고 이벤트는 큐로 받아 그때그때 흘려보낸다.
+            # (다 끝난 뒤 한꺼번에 보내면 스트리밍할 이유가 없다)
+            queue: asyncio.Queue[dict] = asyncio.Queue()
+            done: dict[str, Any] = {}
 
-        async def emit(event: dict) -> None:
-            await queue.put(event)
+            async def emit(event: dict) -> None:
+                await queue.put(event)
 
-        async def runner() -> None:
-            try:
-                done["res"] = await Engine(ctx).run(
-                    wf, _inputs(wf, de.text, req.variables, hist := _history(req)),
-                    history=hist,
-                    emit=emit, stream_final=True,
-                )
-            except Exception as e:  # noqa: BLE001
-                done["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                await queue.put({"type": "__end__"})
+            async def runner() -> None:
+                try:
+                    hist = _history(req)
+                    done["res"] = await Engine(ctx).run(
+                        wf, _inputs(wf, g.text, req.variables, hist), history=hist,
+                        emit=emit, stream_final=True,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    done["error"] = f"{type(e).__name__}: {e}"
+                finally:
+                    await queue.put({"type": "__end__"})
 
-        task = asyncio.create_task(runner())
-        while True:
-            event = await queue.get()
-            if event.get("type") == "__end__":
-                break
-            yield _sse(event)
-        await task
+            task = asyncio.create_task(runner())
+            while True:
+                event = await queue.get()
+                if event.get("type") == "__end__":
+                    break
+                yield _sse(event)
+            await task
 
-        if err := done.get("error"):
-            yield _sse({"type": "error", "message": err})
-            yield "data: [DONE]\n\n"
-            return
-
-        res = done["res"]
-        if res.citations:
-            yield _sse({"type": "citations",
-                        "citations": [c.model_dump() for c in res.citations]})
-        resp = _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
+            if err := done.get("error"):
+                yield _sse({"type": "error", "message": err})
+                yield "data: [DONE]\n\n"
+                return
+            res = done["res"]
+            if res.citations:
+                yield _sse({"type": "citations",
+                            "citations": [c.model_dump() for c in res.citations]})
+        resp = _finish(request_id=rid, session_id=req.session_id,
                        wf_name=wf.name, question_raw=req.question, de_kinds=de.kinds,
-                       res=res, user=user, kbs=kbs, started=started,
+                       res=res, user=user, kbs=kbs, started=started, input_guard=g,
                        keep_memory=req.history is None)
         yield _sse({"type": "final", "response": resp.model_dump()})
         yield "data: [DONE]\n\n"
@@ -197,25 +277,53 @@ def _sse(event: dict) -> str:
 
 @app.post("/v1/workflows/{name}/run", response_model=ChatResponse)
 async def run_workflow(
-    name: str, req: RunRequest, user: Annotated[User, Depends(current_user)]
+    name: str, req: RunRequest, user: Annotated[User, Depends(limited_user)]
 ) -> ChatResponse:
     """워크플로우를 입력값으로 직접 실행한다 (배치·연계용)."""
     started = time.perf_counter()
+    rid = _new_id()
     wf = _prepare(name, user)
     kbs = allowed_kbs(user)
     question = str(req.inputs.get("question", ""))
     de = deidentify(question)
-    inputs = {k: req.inputs.get(k, "") for k in wf.inputs} | {"question": de.text}
-    ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.inputs)
-    res = await Engine(ctx).run(wf, inputs)
-    return _finish(request_id=uuid.uuid4().hex[:12], session_id=req.session_id,
+    g = _guard_input(wf.name, de.text)
+    if g.blocked:
+        res = _blocked_run(g)
+    else:
+        inputs = {k: req.inputs.get(k, "") for k in wf.inputs} | {"question": g.text}
+        ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.inputs, request_id=rid)
+        res = await Engine(ctx).run(wf, inputs)
+    return _finish(request_id=rid, session_id=req.session_id,
                    wf_name=wf.name, question_raw=question, de_kinds=de.kinds,
-                   res=res, user=user, kbs=kbs, started=started)
+                   res=res, user=user, kbs=kbs, started=started, input_guard=g)
+
+
+@app.post("/v1/ml/{model}/predict")
+async def ml_predict(model: str, req: PredictRequest, user: Annotated[User, Depends(limited_user)]) -> dict:
+    """업무 시스템이 예측 모델을 직접 부른다. 도구 권한 ml_predict 가 필요하다."""
+    if not user.may_use_tool("ml_predict"):
+        raise HTTPException(403, "예측 모델 사용 권한이 없습니다")
+    try:
+        return await get_ml().predict(model, req.features, user_id=user.id, version=req.version)
+    except KeyError:
+        raise HTTPException(404, f"없는 모델/버전: {model}") from None
+    except MLError as e:
+        raise HTTPException(400 if "예측 실패" not in str(e) else 502, str(e)) from None
+
+
+@app.post("/v1/ml/predictions/{pred_id}/actual")
+def ml_actual(pred_id: int, req: ActualRequest, user: Annotated[User, Depends(current_user)]) -> dict:
+    """나중에 확정된 실제값을 붙인다 (예: 실제 회수율). 버전별 정확도(MAE) 계산에 쓴다."""
+    if not user.may_use_tool("ml_predict"):
+        raise HTTPException(403, "예측 모델 사용 권한이 없습니다")
+    if not store.set_actual(pred_id, req.actual):
+        raise HTTPException(404, "없는 예측 ID")
+    return {"ok": True, "prediction_id": pred_id}
 
 
 @app.post("/v1/drafts/listing", response_model=ListingDraftResponse)
 async def draft_listing(
-    req: ListingDraftRequest, user: Annotated[User, Depends(current_user)]
+    req: ListingDraftRequest, user: Annotated[User, Depends(limited_user)]
 ) -> ListingDraftResponse:
     """사진 → 중고거래 판매글 초안 (제목·설명·카테고리·추천가).
 
@@ -328,79 +436,41 @@ def metrics() -> str:
         "# TYPE aicore_llm_tokens_total counter",
         f"aicore_llm_tokens_total {llm['tokens']:.0f}",
     ]
+    lines += [
+        "# HELP aicore_llm_breaker_open LLM 서킷 브레이커가 열려 있으면 1",
+        "# TYPE aicore_llm_breaker_open gauge",
+        f"aicore_llm_breaker_open {int(get_llm().breaker.open)}",
+        "# HELP aicore_rate_limited_total 사용량 제한으로 거절한 요청 수 (파드 기동 후)",
+        "# TYPE aicore_rate_limited_total counter",
+        f'aicore_rate_limited_total{{reason="rate"}} {limits.rejected["rate"]}',
+        f'aicore_rate_limited_total{{reason="quota"}} {limits.rejected["quota"]}',
+        "# HELP aicore_workflow_requests_total 워크플로우별 요청 수",
+        "# TYPE aicore_workflow_requests_total counter",
+    ]
     for row in s["by_workflow"]:
-        lines.append(
-            f'aicore_workflow_requests_total{{workflow="{row["workflow"]}"}} {row["c"]}'
-        )
+        lines.append(f'aicore_workflow_requests_total{{workflow="{_label(row["workflow"])}"}} {row["c"]}')
+    lines += ["# HELP aicore_rule_hits_total 규칙 적중 수 (최근 30일)", "# TYPE aicore_rule_hits_total gauge"]
+    for rid, by_action in store.rule_hit_counts(30).items():
+        for action, c in by_action.items():
+            lines.append(f'aicore_rule_hits_total{{rule="{_label(rid)}",action="{_label(action)}"}} {c}')
+    lines += ["# HELP aicore_ml_predictions_total 예측 모델 호출 수", "# TYPE aicore_ml_predictions_total counter"]
+    for name in get_ml().names():
+        for m in store.ml_metrics(name):
+            lab = f'model="{_label(name)}",version="{_label(m["version"])}"'
+            lines.append(f"aicore_ml_predictions_total{{{lab}}} {m['calls']}")
+            lines.append(f"aicore_ml_errors_total{{{lab}}} {m['errors'] or 0}")
+    lines += ["# HELP aicore_alerts_active 지금 켜진 알림 수", "# TYPE aicore_alerts_active gauge",
+              f"aicore_alerts_active {len(alerts.check_sync())}"]
     return "\n".join(lines) + "\n"
+
+
+def _label(v: Any) -> str:
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
 # --------------------------------------------------------------------------
 # 관리자
 # --------------------------------------------------------------------------
-
-
-@app.get("/admin/api/logs")
-def admin_logs(user: Annotated[User, Depends(admin_only)], limit: int = Query(50, le=500)) -> list[dict]:
-    return store.recent_logs(limit)
-
-
-@app.get("/admin/api/stats")
-def admin_stats(user: Annotated[User, Depends(admin_only)]) -> dict:
-    return store.stats()
-
-
-@app.get("/admin/api/prompts")
-def admin_prompts(user: Annotated[User, Depends(admin_only)]) -> list[dict]:
-    return get_prompts().info()
-
-
-@app.get("/admin/api/prompts/{name}/{version}")
-def admin_prompt_body(name: str, version: str, user: Annotated[User, Depends(admin_only)]) -> dict:
-    try:
-        p = get_prompts().get(name, version)
-    except KeyError:
-        raise HTTPException(404, "없는 프롬프트/버전") from None
-    return {"name": p.name, "version": p.version, "system": p.system, "user": p.user}
-
-
-@app.post("/admin/api/prompts/{name}/active")
-def admin_set_active(
-    name: str, version: Annotated[str, Query()], user: Annotated[User, Depends(admin_only)]
-) -> dict:
-    try:
-        get_prompts().set_active(name, version)
-    except KeyError:
-        raise HTTPException(404, f"{name} 에 {version} 버전이 없습니다") from None
-    return {"ok": True, "name": name, "active": version}
-
-
-@app.get("/admin/api/workflows")
-def admin_workflows(user: Annotated[User, Depends(admin_only)]) -> list[dict]:
-    return get_workflows().info()
-
-
-@app.get("/admin/api/workflows/{name}/source", response_class=PlainTextResponse)
-def admin_workflow_source(name: str, user: Annotated[User, Depends(admin_only)]) -> str:
-    try:
-        wf = get_workflows().get(name)
-    except KeyError:
-        raise HTTPException(404, "없는 워크플로우") from None
-    return wf.path.read_text(encoding="utf-8") if wf.path else ""
-
-
-@app.post("/admin/api/reload")
-def admin_reload(user: Annotated[User, Depends(admin_only)]) -> dict:
-    """문서 재색인 + 프롬프트/워크플로우 다시 읽기. 배포 없이 흐름을 바꿀 때 쓴다."""
-    chunks = get_rag().reindex()
-    get_prompts().reload()
-    n = get_workflows().reload()
-    return {"ok": True, "chunks": chunks, "workflows": n}
-
-
-@app.get("/admin/api/kb")
-def admin_kb(user: Annotated[User, Depends(admin_only)]) -> dict:
-    return get_rag().knowledge_bases()
 
 
 @app.get("/admin", response_class=HTMLResponse)
