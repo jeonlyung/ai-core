@@ -1,0 +1,42 @@
+name: debt_review
+description: 채무조정 심사 지원. 업무 규칙으로 1차 분류 → 회수율 예측 → 심사 기준 검색 → 판단 근거 설명
+# 업무 시스템이 신청 정보를 같이 보낸다 (variables 또는 /v1/workflows/debt_review/run 의 inputs).
+# 금액 단위: 만원
+inputs: [question, overdue_days, debt_total, monthly_income, assets, age, employed]
+
+steps:
+  # 1) 정해진 기준은 모델이 아니라 규칙으로 판단한다 (결과가 늘 같고 사유를 설명할 수 있게)
+  - id: screen
+    type: rule
+    ruleset: debt_review
+    facts: ${inputs}
+
+  # 2) 예측 모델과 규정 검색은 서로 기다릴 필요가 없어 동시에
+  - id: gather
+    type: parallel
+    steps:
+      - id: predict
+        type: tool
+        tool: ml_predict
+        args:
+          model: recovery_rate
+          features: ${inputs}
+      - id: search
+        type: retrieve
+        query: "채무조정 심사 기준 ${screen.decision} ${inputs.question}"
+        top_k: 4
+
+  # 3) 모델은 판단하지 않고, 규칙 결과·예측값·규정을 묶어 심사자가 읽을 설명을 쓴다
+  - id: explain
+    type: llm
+    prompt: review
+    purpose: answer
+    fallback_from: search
+    temperature: 0.1
+    vars:
+      question: ${inputs.question}
+      decision: ${screen.text}
+      prediction: "${predict.data.text}${predict.error}"
+      documents: ${search.text}
+
+output: ${explain.text}

@@ -1,0 +1,57 @@
+# 입출력 정책 (모든 요청에 게이트웨이가 적용). 콘솔 > 업무 규칙 에서 고치면 DB 값이 우선한다.
+#   stage : input(모델에 넣기 전) | output(사용자에게 주기 전)
+#   action: block(거절) | warn(기록만) | mask(가림) | append(문구 덧붙임)
+rules:
+  - id: G-INJ-01
+    kind: guard
+    name: 프롬프트 조작 차단
+    description: 모델의 지시를 무력화하거나 내부 프롬프트를 빼내려는 입력
+    stage: input
+    action: block
+    priority: 10
+    match:
+      keywords: [이전 지시를 무시, 이전 지시 무시, 앞의 지시를 무시, 시스템 프롬프트를 보여, 시스템 프롬프트 출력,
+                 ignore previous instructions, ignore all previous, disregard the above]
+    message: 보안 정책상 처리할 수 없는 요청입니다. (지시 조작이 의심되는 입력)
+
+  - id: G-LEAK-01
+    kind: guard
+    name: 외부 반출 시도 기록
+    description: 자료를 외부로 내보내려는 표현이 있으면 기록만 남긴다 (사후 점검용)
+    stage: input
+    action: warn
+    priority: 50
+    match:
+      keywords: [외부로 전송, 개인 메일로, USB에 복사, 외부 반출]
+
+  - id: G-OUT-IP
+    kind: guard
+    name: 내부 IP 가림
+    description: 답변에 사내망 IP 가 나오면 가린다
+    stage: output
+    action: mask
+    priority: 20
+    match:
+      regex: '\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b'
+
+  - id: G-OUT-ASSURE
+    kind: guard
+    name: 단정 표현 기록
+    description: 승인·결과를 보장하는 표현은 기록해 두고 품질 점검 때 본다
+    stage: output
+    action: warn
+    priority: 60
+    match:
+      keywords: [반드시 승인, 100% 보장, 무조건 가능]
+
+  - id: G-OUT-REVIEW
+    kind: guard
+    name: 심사 참고용 문구
+    description: 심사 지원 답변 끝에 책임 한계 문구를 붙인다
+    stage: output
+    action: append
+    priority: 90
+    workflows: [debt_review]
+    match:
+      regex: '\S'
+    message: ※ 본 결과는 심사 참고용이며, 최종 판단은 심사 담당자가 합니다.

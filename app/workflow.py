@@ -11,6 +11,7 @@ AI 처리 순서를 코드가 아니라 YAML 로 적는다. 질문 분류 → �
   agent      모델이 도구를 골라 가며 도는 루프 (통합 에이전트)
   parallel   하위 스텝 동시 실행
   transform  값 가공 (join/truncate/json/template)
+  rule       업무 판단 규칙 묶음(ruleset)을 입력값(facts)에 적용 (rules.py)
 
 값 참조는 ${...} 로 쓴다.  ${inputs.question}, ${search.text}, ${route.label}
 조건은 when 에 적는다.  when: "${route.label} != chitchat"
@@ -29,6 +30,8 @@ from typing import Any
 
 import yaml
 
+from . import routing
+from . import rules as rules_mod
 from . import tools as tools_mod
 from .config import settings
 from .llm import LLMError, get_llm
@@ -181,6 +184,7 @@ class RunResult:
     degraded: bool = False
     model: str = ""
     prompt_versions: list[str] = field(default_factory=list)
+    rule_hits: list[dict] = field(default_factory=list)  # 판단 규칙 적중 (게이트웨이가 이력에 남긴다)
 
 
 Emitter = Callable[[dict], Any] | None
@@ -249,7 +253,7 @@ class Engine:
         fn = {
             "retrieve": self._retrieve, "llm": self._llm, "classify": self._classify,
             "tool": self._tool, "agent": self._agent, "parallel": self._parallel,
-            "transform": self._transform,
+            "transform": self._transform, "rule": self._rule,
         }.get(kind)
         if fn is None:
             raise ValueError(f"알 수 없는 스텝 타입: {kind}")
@@ -299,7 +303,7 @@ class Engine:
                     buf.append(piece)
                     await _emit(emit, {"type": "token", "text": piece})
                 text = "".join(buf)
-                res.model = settings.model_for(purpose) if settings.llm_mode != "mock" else "mock-generator"
+                res.model = routing.model_for(purpose) if settings.llm_mode != "mock" else "mock-generator"
                 return {"text": text, "_detail": f"{prompt.name}/{prompt.version} (스트리밍)"}
             except LLMError as e:
                 return self._llm_fallback(raw, scope, res, str(e), emit)
@@ -430,6 +434,18 @@ class Engine:
         except Exception:  # noqa: BLE001
             return None
         return action if action.get("tool") in allowed + ["finish"] else None
+
+    async def _rule(self, raw: dict, scope: dict, res: RunResult) -> dict:
+        ruleset = raw["ruleset"]
+        facts = resolve(raw.get("facts", "${inputs}"), scope) or {}
+        if not isinstance(facts, dict):
+            raise ValueError("rule 스텝의 facts 는 객체여야 합니다")
+        d = rules_mod.get_rules().decide(ruleset, facts)
+        res.rule_hits.extend({"rule_id": m["rule_id"], "kind": "decision", "stage": ruleset,
+                              "action": "match"} for m in d["matched"])
+        return {**d, "text": rules_mod.format_decision(d),
+                "_detail": f"{d['decision']} · 적중 {len(d['matched'])}건"
+                           + (f" · 누락 {','.join(d['missing'])}" if d["missing"] else "")}
 
     async def _transform(self, raw: dict, scope: dict, res: RunResult) -> dict:
         value = resolve(raw.get("value", ""), scope)

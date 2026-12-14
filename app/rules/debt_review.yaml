@@ -1,0 +1,74 @@
+# 채무조정 심사 1차 분류 규칙 (예시 기준 — 실제 심사 기준으로 바꿔 쓴다)
+# priority 가 작은 규칙부터 보고, 처음 걸린 규칙의 result 가 결론. 걸린 규칙은 모두 사유로 남는다.
+# 금액 단위: 만원
+rulesets:
+  debt_review:
+    description: 채무조정 심사 1차 분류 (예시 기준)
+    default: 일반 심사
+
+rules:
+  - id: D-010
+    kind: decision
+    ruleset: debt_review
+    name: 미성년 제외
+    priority: 10
+    when:
+      all: [{field: age, op: "<", value: 19}]
+    result: 심사 불가
+    reason: 만 19세 미만 (나이 ${age})
+
+  - id: D-020
+    kind: decision
+    ruleset: debt_review
+    name: 연체 30일 미만
+    priority: 20
+    when:
+      all: [{field: overdue_days, op: "<", value: 30}]
+    result: 사전 상담 안내
+    reason: 연체 ${overdue_days}일 — 30일 미만은 사전 상담 대상
+
+  - id: D-030
+    kind: decision
+    ruleset: debt_review
+    name: 장기 연체 · 한도 이내
+    priority: 30
+    when:
+      all:
+        - {field: overdue_days, op: ">=", value: 90}
+        - {field: debt_total, op: "<=", value: 150000}
+    result: 개인채무조정 검토
+    reason: 연체 ${overdue_days}일, 채무 ${debt_total}만원
+
+  - id: D-040
+    kind: decision
+    ruleset: debt_review
+    name: 단기 연체
+    priority: 40
+    when:
+      all:
+        - {field: overdue_days, op: ">=", value: 30}
+        - {field: overdue_days, op: "<", value: 90}
+    result: 초기 채무조정 검토
+    reason: 연체 ${overdue_days}일 (30~89일)
+
+  - id: D-050
+    kind: decision
+    ruleset: debt_review
+    name: 채무 한도 초과
+    priority: 50
+    when:
+      all: [{field: debt_total, op: ">", value: 150000}]
+    result: 법원 절차 안내 검토
+    reason: 채무 ${debt_total}만원 — 조정 한도(15억) 초과
+
+  - id: D-060
+    kind: decision
+    ruleset: debt_review
+    name: 소득 없음
+    priority: 60
+    when:
+      any:
+        - {field: monthly_income, op: "<=", value: 0}
+        - {field: employed, op: "==", value: false}
+    result: 소득 증빙 확인 필요
+    reason: 월소득 ${monthly_income}만원, 재직 ${employed}

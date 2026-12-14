@@ -30,6 +30,7 @@ class ToolContext:
     user: User
     kbs: list[str]
     variables: dict[str, Any] = field(default_factory=dict)
+    request_id: str = ""
 
 
 @dataclass
@@ -200,6 +201,32 @@ async def now(ctx: ToolContext) -> ToolResult:
     n = datetime.now().astimezone()
     return _ok("now", {"iso": n.isoformat(timespec="seconds"),
                        "date": n.strftime("%Y-%m-%d"), "time": n.strftime("%H:%M")}, t0=t0)
+
+
+@register(
+    "ml_predict",
+    "등록된 예측 모델(ML)을 호출한다. 입력 항목은 모델 등록부의 features 를 따른다",
+    {
+        "type": "object",
+        "properties": {
+            "model": {"type": "string", "description": "모델 이름 (예: recovery_rate)"},
+            "features": {"type": "object", "description": "입력값. 모델에 없는 항목은 무시"},
+        },
+        "required": ["model", "features"],
+    },
+)
+async def ml_predict(ctx: ToolContext, model: str, features: dict | None = None) -> ToolResult:
+    from .ml import MLError, format_prediction, get_ml
+
+    t0 = time.perf_counter()
+    try:
+        p = await get_ml().predict(model, features or {}, user_id=ctx.user.id, request_id=ctx.request_id)
+    except KeyError:
+        return _fail("ml_predict", f"없는 모델입니다: {model}", t0)
+    except MLError as e:
+        return _fail("ml_predict", str(e), t0)
+    return _ok("ml_predict", {**p, "text": format_prediction(p)},
+               [f"{p['model']}/{p['version']} #{p['prediction_id']}"], t0=t0)
 
 
 # --------------------------------------------------------------------------
