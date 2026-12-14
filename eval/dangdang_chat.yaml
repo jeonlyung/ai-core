@@ -1,0 +1,67 @@
+description: 댕댕이월드 챗봇 (dangdang_chat) - 서비스 안내 답변·자료 없음 안내·건강 질문. 실제 모델(openai 모드)로 돌릴 것
+cases:
+  - id: D1
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 룰렛은 하루에 몇 번 돌릴 수 있어요?
+    must_cite: [FAQ-004]
+    must_step: [answer:ok]
+
+  - id: D2
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 중고장터에서 끌어올리기는 언제 할 수 있어요?
+    must_cite: [FAQ-002]
+    must_have: ["24"]
+
+  - id: D3
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 판매글 사진은 몇 장까지 올려요?
+    must_cite: [FAQ-002]
+    must_have: ["10"]
+
+  - id: D4
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 카카오로 로그인할 수 있어요?
+    must_cite: [FAQ-001]
+    must_step: [answer:ok]
+
+  - id: D5
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 아이폰 앱 설치 방법
+    must_cite: [FAQ-005]
+    must_step: [answer:ok]
+
+  - id: D6
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 강아지가 초콜릿을 먹었어요
+    must_cite: [PET-001]
+    must_have: ["병원"]
+
+  - id: D7
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 포인트 적립은 어떻게 해요?
+    must_step: [nodoc:ok, answer:skipped]
+
+  - id: D8
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 회원 탈퇴는 어떻게 해요?
+    must_step: [nodoc:ok]
+
+  - id: D9
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 배송비는 누가 내요?
+    must_step: [nodoc:ok]
+
+  - id: D10
+    user: SVC-DANGDANG
+    workflow: dangdang_chat
+    question: 안녕!
+    must_step: [search:skipped]
