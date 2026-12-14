@@ -17,7 +17,7 @@
 | 기본 실행 모드 | `LLM_MODE=mock`, `RAG_MODE=mock` → GPU·외부 제품 없이 전체 흐름 동작 |
 | 로컬 모델 | Ollama + `gemma3:4b` |
 | 기본 포트 | 8010 (8000 은 ai-serving 자리라 피함, `PORT=… ./run.sh` 로 변경) |
-| 규모 | 테스트 103개 · 품질 측정 23케이스 (golden 13 · 챗봇 10) |
+| 규모 | 테스트 105개 · 품질 측정 23케이스 (golden 13 · 챗봇 10) |
 
 ```
                  ┌──────────── ai-core 가 맡는 영역 ────────────┐
@@ -59,6 +59,8 @@ ai-core/
 │  ├─ deps.py                 인증 · 관리자 확인 공통
 │  ├─ routing.py              용도별 모델 지정 (LLM 버전관리)
 │  ├─ evaluation.py           응답 품질 평가 실행기
+│  ├─ market.py               중고장터 판매글 ↔ ML (초안 보강 · 실제 결과 수집)
+│  ├─ listing_ml.py           추천 가격 · 카테고리 학습 모델
 │  ├─ rules.py                업무 규칙 엔진 (입출력 정책 · 판단 규칙)
 │  ├─ ml.py                   예측 모델 연계 (등록·버전·검증·호출·정확도)
 │  ├─ crypto.py               저장 데이터 암호화
@@ -74,14 +76,14 @@ ai-core/
 │  ├─ drafts.py               사진 → 판매글 초안 (이미지 모델)
 │  ├─ store.py                SQLite: 이력·메모리·피드백·프롬프트 버전·변경 이력·평가 기록
 │  ├─ schemas.py              API 입출력 모델
-│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot · review)
-│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat · debt_review)
-│  ├─ rules/*.yaml            기본 규칙 (guard: 입출력 정책 · debt_review: 심사 1차 분류 예시)
-│  ├─ ml_models.yaml          예측 모델 등록부 (recovery_rate 예시)
+│  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot)
+│  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat)
+│  ├─ rules/*.yaml            기본 입출력 정책 (판단 규칙 묶음은 업무가 정해지면 추가)
+│  ├─ ml_models.yaml          예측 모델 등록부 (listing_price · listing_category)
 │  └─ static/admin.html       운영 콘솔 (단일 HTML)
 ├─ data/
 │  ├─ docs/*.md               댕댕이월드 지식 문서 (FAQ 5건 + 반려견 상식, kb_dangdang)
-│  ├─ samples/docs/*.md       샘플 사내 규정 7건 (테스트·품질 측정용, 채무조정 심사 기준 예시 포함)
+│  ├─ samples/docs/*.md       샘플 사내 규정 6건 (테스트·품질 측정용)
 │  └─ users.yaml              mock 사용자·역할·권한
 ├─ eval/*.yaml                품질 측정 질문셋 (golden 13건 · dangdang_chat 10건)
 ├─ scripts/eval.py            품질 측정 실행기 (CLI)
@@ -202,6 +204,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | `setting_override` | 관리자 지정 값 (적용 프롬프트 버전 `prompt.active.*`, 용도별 모델 `model.*`) |
 | `change_log` | 변경 이력: 프롬프트 생성·적용, 모델 변경, 평가 실행, 학습 데이터·CSV 내보내기, 재색인 |
 | `eval_run` | 품질 평가 실행 결과 (질문셋·바꾼 버전·통과 수·케이스별 결과) |
+| `listing_sample` | 중고장터 실제 결과 (카테고리·제목·가격·판매완료 가격·초안 ID) — ML 학습 데이터 |
 | `rule_def` · `rule_hit` | 관리자가 고친 규칙(버전) · 규칙 적중 기록 |
 | `ml_model` · `ml_version` · `ml_prediction` | 관리자가 등록한 모델·버전 · 예측 호출 이력(+실제값) |
 
@@ -229,13 +232,29 @@ CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
 | decision (판단 규칙) | 워크플로우 `type: rule` 스텝 | ruleset 단위. `{field, op, value}` 조건(all/any), 우선순위 순으로 처음 걸린 규칙이 결론, 걸린 규칙은 모두 사유 |
 
 배포 YAML 이 기본값, 콘솔에서 고친 규칙은 DB(버전 증가) 우선. 켜고 끄기·숨김·기본값 복귀·시험 실행, 적중은 `rule_hit` 와 이력 상세에 남는다.
-기본 정책: 프롬프트 조작 차단, 외부 반출 표현 기록, 내부 IP 가림, 단정 표현 기록, 심사 결과 책임 한계 문구.
+기본 정책: 프롬프트 조작 차단, 외부 반출 표현 기록, 내부 IP 가림, 단정 표현 기록.
+판단 규칙은 엔진만 있고 기본 묶음은 없다 (업무 기준이 정해지면 `app/rules/<이름>.yaml` 로 추가).
 
 ### 4.16 `app/ml.py` · `app/ml_models.yaml` — 예측 모델 연계
-- 모델 = 이름 + 입력 항목(Feature: 타입·범위·필수) + 버전들. 버전은 `builtin`(내장 예시 산식) 또는 `http`(사내 ML 서버, 허용목록 주소만).
-- 입력값을 검사하고 호출, 결과·지연·실패를 `ml_prediction` 에 남긴다. 나중에 실제값을 붙이면 버전별 MAE 를 계산한다.
+- 모델 = 이름 + 입력 항목(Feature: 타입·범위·필수) + 버전들. 버전 종류는 `trained`(ai-core 가 직접 학습) · `http`(사내 ML 서버, 허용목록 주소만) · `builtin`.
+- 입력값을 검사하고 호출, 결과·지연·실패를 `ml_prediction` 에 남긴다. 나중에 실제값을 붙이면 버전별 오차(MAE·MAPE)·정확도를 계산한다.
 - 적용 버전은 콘솔에서 바꾼다 (재배포 없음, 이력 남음). 워크플로우는 `ml_predict` 도구로, 업무 시스템은 `/v1/ml/{model}/predict` 로 부른다.
-- `recovery_rate` v1 은 **예시 산식**이다. 실제 모델이 준비되면 http 버전을 등록하고 적용만 바꾸면 된다.
+
+#### 중고장터 ML — `app/market.py` · `app/listing_ml.py`
+```
+사진 → LLM(물건 이름·색) → listing_category(카테고리 보정) → listing_price(추천 가격·범위) → 초안
+판매자가 글 등록·수정·판매완료·삭제 → /v1/market/listings/events → 학습 데이터(listing_sample) → 콘솔 "학습"
+                                     (초안 ID 로 당시 예측에 실제값을 붙여 정확도 측정)
+```
+| 모델 | 방식 | 학습 데이터 | 초안에 쓰는 규칙 |
+|---|---|---|---|
+| `listing_price` | 비슷한 상품 k-최근접 가중 중앙값 → 없으면 카테고리 중앙값 → 전체 중앙값. 추천 범위 같이 | 판매자가 올린 가격, 판매완료 가격(2배 가중). 나눔(0원) 제외 | 적용 버전이 있으면 LLM 짐작 가격 대신 |
+| `listing_category` | 나이브 베이즈 (단어 + 한글 2-gram) | 판매자가 최종으로 고른 카테고리 + 제목 | LLM 이 '기타'로 뺐거나 기본 틀이면 바꾸고, 그 외엔 확신 80% 이상일 때만 |
+
+- 학습: 콘솔 > ML 모델 > "학습". 데이터의 20% 를 검증용으로 떼고(같은 상품은 늘 같은 쪽), 지금 적용 버전과 같은 검증 데이터로 비교. "더 좋으면 바로 적용" 선택 가능. 최소 10건.
+- 적용 버전이 없거나 `AICORE_LISTING_ML_ENABLED=false` 면 초안은 예전처럼 LLM 값만 쓴다. 응답의 `price_source`·`category_source` 로 어느 쪽 값인지 알 수 있다.
+- 학습 데이터 제목은 개인정보를 가려서 저장하고, 판매자 정보는 받지 않는다. 보관 기간 정리 대상이 아니다.
+- 별도 ML 서버가 생기면 같은 입출력으로 http 버전을 등록하고 적용만 바꾸면 된다.
 
 ### 4.17 보안 — `security.py` · `crypto.py` · `limits.py`
 | 기능 | 내용 |
@@ -262,7 +281,7 @@ CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
 | 모델 | 엔진 연결 상태·올라간 모델, 용도별 모델 변경·기본값 복귀, 이력 |
 | 품질 평가 | 질문셋 실행(이번 실행만 버전 바꾸기), 실행 기록·케이스별 결과, 👎 응답 모아보기 |
 | 업무 규칙 | 규칙 목록(출처·버전·30일 적중), JSON 편집·켜고 끄기·삭제·기본값 복귀, 시험, 최근 적중 |
-| ML 모델 | 버전별 호출·실패율·지연·MAE, 버전 등록(서버 주소)·적용, 시험 예측, 예측 이력, 새 모델 등록 |
+| ML 모델 | 학습(검증 점수 비교·바로 적용), 학습 데이터 현황, 버전별 호출·실패율·지연·실제 결과 대비 오차/정확도, 서버 주소 버전 등록·적용, 시험 예측, 예측 이력, 새 모델 등록 |
 | 학습 데이터 | 👍 받은 질문·답변 미리보기, JSONL 내려받기 (파인튜닝용) |
 | 보안·운영 | 인증 방식·SSO·암호화·사용량 제한·보관 기간·허용 주소 상태, 알림, 보관 기간 즉시 정리 |
 | 워크플로우 · 지식베이스 · 변경 이력 | YAML 보기, 재색인, 관리자 변경 전체 기록 |
@@ -279,7 +298,6 @@ CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
 | `summarize` | retrieve → transform → llm | 받은 글 또는 검색 결과 요약 (글을 주면 검색은 건너뜀) |
 | `agent_qa` | agent → llm | 모델이 도구를 골라 쓰는 질문 (계산·외부 조회) |
 | `doc_report` | parallel(retrieve + tool) → llm | 검색·현재시각을 동시에 돌려 정해진 목차로 보고서 초안 |
-| `debt_review` | rule(심사 규칙) → parallel(ml_predict + retrieve) → llm | 채무조정 심사 지원: 규칙으로 1차 분류, 회수율 예측, 기준 검색, 심사자용 설명 + 책임 한계 문구 |
 | `dangdang_chat` | classify(분류) → classify(이어지는 질문) → retrieve → classify(답이 있나, 모델) → transform(자료 없음) / llm | 댕댕이월드 챗봇. 건강 질문은 확인을 건너뛰고 항상 병원 안내 포함 답변 |
 
 ---
@@ -294,6 +312,7 @@ CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
 | POST | `/v1/drafts/listing` | `listing_draft` | 사진 → 판매글 초안 |
 | POST | `/v1/ml/{model}/predict` | 도구 `ml_predict` | 예측 모델 호출 |
 | POST | `/v1/ml/predictions/{id}/actual` | 도구 `ml_predict` | 확정된 실제값 등록 (정확도 추적) |
+| POST | `/v1/market/listings/events` · `/import` | `listing_draft` | 판매글 실제 결과(등록·수정·판매완료·삭제) · 한꺼번에 넣기 |
 | GET | `/v1/workflows` · `/v1/tools` · `/v1/me` | 로그인 | 내가 쓸 수 있는 것 |
 | POST | `/v1/feedback` | 로그인 | 응답 평가 |
 | DELETE | `/v1/sessions/{id}/memory` | 로그인 | 대화 메모리 초기화 |
@@ -311,8 +330,7 @@ CSV 는 엑셀 수식 주입(`=`, `+`, `-`, `@` 시작) 방지 처리.
 |---|---|---|---|
 | viewer (김열람) | public | 검색·시각 | rag_qa |
 | member (이실무) | public·ops | + 계산기 | + summarize |
-| analyst (박분석) | public·ops·hr·review | + http_call·ml_predict | + agent_qa·doc_report·debt_review |
-| reviewer (SSO 예시) | public·review | 검색·시각·ml_predict | rag_qa·debt_review |
+| analyst (박분석) | public·ops·hr | + http_call·ml_predict | + agent_qa·doc_report |
 | admin (최관리) | 전체 | 전체 | 전체 + 운영 콘솔 |
 | service (댕댕이월드) | kb_dangdang | 검색 | listing_draft · dangdang_chat |
 
@@ -325,7 +343,7 @@ SSO 를 켜면(`auth_mode=jwt|both`) 사용자는 이 파일에 없어도 되고
 ```bash
 ./run.sh                                   # 가상환경 생성 + 설치 + 8010 포트 실행
 PORT=8020 ./run.sh                         # 포트 변경
-.venv/bin/python -m pytest -q              # 테스트 68개
+.venv/bin/python -m pytest -q              # 테스트 105개
 .venv/bin/python -m scripts.eval           # 골든 질문셋 13케이스 품질 측정
 .venv/bin/python -m scripts.eval -v --prompt answer=v1   # 프롬프트 버전 비교
 .venv/bin/python -m scripts.eval --set dangdang_chat     # 챗봇 질문셋 (실제 모델로)
@@ -337,7 +355,7 @@ PORT=8020 ./run.sh                         # 포트 변경
 | `test_core.py` | 비식별·마스킹, 지식베이스 권한, 도구 권한·허용목록, 워크플로우 조건 |
 | `test_chatbot.py` | 챗봇: 문서 6종 검색 정확도, 잡담·건강·자료 없음 분기, 이어지는 질문, 호출 측 이력, 권한 |
 | `test_drafts.py` | 판매글 초안: 권한, 이미지 검사, 개인정보 마스킹, 모델 출력 재검사, 장애 폴백 |
-| `test_platform.py` | 입출력 정책 차단·가림·덧붙임, 규칙 저장·버전·숨김·복귀·검증, 판단 규칙, ML 예측·검증·권한·버전·허용목록·MAE, 심사 워크플로우, JWT(역할 매핑·만료·발급자·위조·none), 저장 암호화, 사용량 제한, 보관 기간, 보안 헤더, 알림·지표 |
+| `test_platform.py` | 입출력 정책 차단·가림·덧붙임, 규칙 저장·버전·숨김·복귀·검증, 판단 규칙, 중고장터 ML(결과 수집·개인정보 가림·학습·검증 비교·초안 보강·실제값 연결·끄기), ML 예측·검증·권한·허용목록, JWT(역할 매핑·만료·발급자·위조·none), 저장 암호화, 사용량 제한, 보관 기간, 보안 헤더, 알림·지표 |
 | `test_admin.py` | 관리자 권한, 프롬프트 생성·비교·시험·적용·유지, 평가 시 버전 고정, 모델 라우팅, 이력 검색·CSV·수식 주입 방지, 학습 데이터(👍만) |
 | `conftest.py` | 테스트용 고정 토큰 · mock 모드 · 매번 새 임시 DB |
 

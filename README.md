@@ -17,7 +17,7 @@
 
 - 운영 콘솔(`/admin`): 프롬프트·LLM 버전관리, 사용 이력, 응답 품질 평가, 학습 데이터, 업무 규칙, ML 모델, 보안·알림
 - 업무 규칙: 입출력 정책(차단·가림·문구) + 판단 규칙(워크플로우 `rule` 스텝)
-- ML 연계: 예측 모델 등록·버전·호출·정확도 추적 (`debt_review` 심사 지원 워크플로우)
+- ML: 중고장터 추천 가격·카테고리 — 실제 등록·판매 결과로 학습, 판매글 초안에 반영, 정확도 추적
 - 보안: SSO(JWT), 저장 데이터 암호화, 사용량 제한, 보관 기간
 
 ## 실행
@@ -46,6 +46,7 @@ PORT=8020 ./run.sh       # 포트 변경
 | POST | `/v1/workflows/{name}/run` | 워크플로우 직접 실행 |
 | POST | `/v1/drafts/listing` | 사진 → 중고거래 판매글 초안 |
 | POST | `/v1/ml/{model}/predict` | 예측 모델 호출 |
+| POST | `/v1/market/listings/events` | 판매글 실제 결과 (ML 학습 데이터) |
 | GET | `/v1/workflows` · `/v1/tools` · `/v1/me` | 내 권한으로 쓸 수 있는 것 |
 | POST | `/v1/feedback` | 응답 평가 |
 | GET | `/healthz` · `/readyz` · `/metrics` | 운영 |
