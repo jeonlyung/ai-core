@@ -98,7 +98,20 @@ CREATE TABLE IF NOT EXISTS ml_prediction (
   ok INTEGER, error TEXT, ms REAL, actual REAL, actual_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ml_pred ON ml_prediction(model, id DESC);
+
+-- 중고장터 실제 결과 (학습 데이터). 업무 시스템이 글 등록·수정·판매완료·삭제 때 알려 준다
+CREATE TABLE IF NOT EXISTS listing_sample (
+  item_id TEXT PRIMARY KEY, request_id TEXT, category TEXT, title TEXT,
+  price INTEGER, sold INTEGER DEFAULT 0, sold_price INTEGER, deleted INTEGER DEFAULT 0,
+  source TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_listing_req ON listing_sample(request_id);
 """
+
+# 이미 만들어진 DB 에 나중에 추가된 컬럼 (CREATE TABLE IF NOT EXISTS 로는 안 붙는다)
+_ADD_COLUMNS = {
+    "ml_prediction": {"label": "TEXT", "actual_label": "TEXT"},
+}
 
 
 def conn() -> sqlite3.Connection:
@@ -108,6 +121,11 @@ def conn() -> sqlite3.Connection:
         _conn = sqlite3.connect(settings.db_path, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        for table, cols in _ADD_COLUMNS.items():
+            have = {r["name"] for r in _conn.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         _conn.commit()
     return _conn
 
@@ -565,21 +583,36 @@ def add_prediction(row: dict[str, Any]) -> int:
     with _lock:
         cur = conn().execute(
             """INSERT INTO ml_prediction (ts, user_id, request_id, model, version, features, output,
-               prediction, ok, error, ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+               prediction, label, ok, error, ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (now(), row["user_id"], row.get("request_id", ""), row["model"], row["version"],
              crypto.enc(_j(row["features"])), _j(row.get("output")), row.get("prediction"),
-             int(row["ok"]), row.get("error", ""), row["ms"]),
+             row.get("label"), int(row["ok"]), row.get("error", ""), row["ms"]),
         )
         conn().commit()
         return int(cur.lastrowid)
 
 
-def set_actual(pred_id: int, actual: float) -> bool:
+def set_actual(pred_id: int, actual: float | None = None, actual_label: str | None = None) -> bool:
     with _lock:
-        cur = conn().execute("UPDATE ml_prediction SET actual = ?, actual_at = ? WHERE id = ?",
-                             (actual, now(), pred_id))
+        cur = conn().execute(
+            "UPDATE ml_prediction SET actual = COALESCE(?, actual), actual_label = COALESCE(?, actual_label), "
+            "actual_at = ? WHERE id = ?", (actual, actual_label, now(), pred_id))
         conn().commit()
         return cur.rowcount > 0
+
+
+def set_actual_for_request(request_id: str, model: str, actual: float | None = None,
+                           actual_label: str | None = None) -> int:
+    """한 요청(예: 판매글 초안)에서 나온 예측에 나중에 확정된 값을 붙인다."""
+    if not request_id:
+        return 0
+    with _lock:
+        cur = conn().execute(
+            "UPDATE ml_prediction SET actual = COALESCE(?, actual), actual_label = COALESCE(?, actual_label), "
+            "actual_at = ? WHERE request_id = ? AND model = ? AND ok = 1",
+            (actual, actual_label, now(), request_id, model))
+        conn().commit()
+        return cur.rowcount
 
 
 def predictions(model: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -601,13 +634,19 @@ def ml_metrics(model: str) -> list[dict[str, Any]]:
     rows = query(
         """SELECT version, COUNT(*) calls, SUM(1 - ok) errors, AVG(ms) avg_ms, AVG(prediction) avg_pred,
                   SUM(CASE WHEN actual IS NOT NULL AND ok = 1 THEN 1 ELSE 0 END) labeled,
-                  AVG(CASE WHEN actual IS NOT NULL AND ok = 1 THEN ABS(prediction - actual) END) mae
+                  AVG(CASE WHEN actual IS NOT NULL AND ok = 1 THEN ABS(prediction - actual) END) mae,
+                  AVG(CASE WHEN actual IS NOT NULL AND actual > 0 AND ok = 1
+                           THEN ABS(prediction - actual) / actual END) mape,
+                  SUM(CASE WHEN actual_label IS NOT NULL AND ok = 1 THEN 1 ELSE 0 END) labeled_cls,
+                  AVG(CASE WHEN actual_label IS NOT NULL AND ok = 1
+                           THEN (CASE WHEN label = actual_label THEN 1.0 ELSE 0.0 END) END) accuracy
            FROM ml_prediction WHERE model = ? GROUP BY version ORDER BY version""",
         (model,),
     )
     for r in rows:
         r["error_rate"] = round((r["errors"] or 0) / r["calls"], 3) if r["calls"] else 0.0
-        for k in ("avg_ms", "avg_pred", "mae"):
+        r["labeled"] = max(r["labeled"] or 0, r.pop("labeled_cls") or 0)
+        for k in ("avg_ms", "avg_pred", "mae", "mape", "accuracy"):
             r[k] = round(r[k], 3) if r[k] is not None else None
     return rows
 
@@ -619,7 +658,7 @@ def ml_metrics(model: str) -> list[dict[str, Any]]:
 
 def purge(audit_days: int, memory_days: int) -> dict[str, int]:
     """보관 기간이 지난 이력을 지운다. 0 이면 그 항목은 지우지 않는다."""
-    out = {"audit": 0, "feedback": 0, "rule_hit": 0, "ml_prediction": 0, "memory": 0}
+    out = {"audit": 0, "feedback": 0, "rule_hit": 0, "ml_prediction": 0, "memory": 0}  # 학습 데이터는 지우지 않음
     with _lock:
         c = conn()
         if audit_days > 0:
@@ -634,3 +673,53 @@ def purge(audit_days: int, memory_days: int) -> dict[str, int]:
             out["memory"] = c.execute("DELETE FROM memory WHERE ts < ?", (ago(days=memory_days),)).rowcount
         c.commit()
     return out
+
+
+# --------------------------------------------------------------------------
+# 중고장터 학습 데이터 (실제 등록·판매 결과)
+# --------------------------------------------------------------------------
+
+
+def upsert_listing(item_id: str, *, source: str, request_id: str | None = None, category: str | None = None,
+                   title: str | None = None, price: int | None = None, sold: bool | None = None,
+                   sold_price: int | None = None, deleted: bool | None = None) -> dict[str, Any]:
+    """비어 있는 값은 기존 값을 유지한다 (수정 이벤트는 바뀐 것만 와도 된다)."""
+    with _lock:
+        c = conn()
+        c.execute(
+            """INSERT INTO listing_sample (item_id, request_id, category, title, price, sold, sold_price,
+                                           deleted, source, created_at, updated_at)
+               VALUES (?,?,?,?,?,COALESCE(?,0),?,COALESCE(?,0),?,?,?)
+               ON CONFLICT(item_id) DO UPDATE SET
+                 request_id = COALESCE(excluded.request_id, request_id),
+                 category   = COALESCE(excluded.category, category),
+                 title      = COALESCE(excluded.title, title),
+                 price      = COALESCE(excluded.price, price),
+                 sold       = COALESCE(?, sold),
+                 sold_price = COALESCE(excluded.sold_price, sold_price),
+                 deleted    = COALESCE(?, deleted),
+                 updated_at = excluded.updated_at""",
+            (item_id, request_id, category, title, price, _b(sold), sold_price, _b(deleted), source,
+             now(), now(), _b(sold), _b(deleted)),
+        )
+        c.commit()
+        row = c.execute("SELECT * FROM listing_sample WHERE item_id = ?", (item_id,)).fetchone()
+    return dict(row)
+
+
+def _b(v: bool | None) -> int | None:
+    return None if v is None else int(bool(v))
+
+
+def listing_samples(limit: int = 50_000) -> list[dict[str, Any]]:
+    return query("SELECT * FROM listing_sample WHERE deleted = 0 ORDER BY item_id LIMIT ?", (limit,))
+
+
+def listing_stats() -> dict[str, Any]:
+    rows = query("""SELECT category, COUNT(*) n, SUM(sold) sold, SUM(CASE WHEN price > 0 THEN 1 ELSE 0 END) priced,
+                           SUM(CASE WHEN request_id IS NOT NULL AND request_id != '' THEN 1 ELSE 0 END) from_ai
+                    FROM listing_sample WHERE deleted = 0 GROUP BY category ORDER BY n DESC""")
+    total = query("SELECT COUNT(*) n, SUM(deleted) deleted FROM listing_sample")[0]
+    return {"total": total["n"] or 0, "deleted": total["deleted"] or 0, "by_category": rows,
+            "recent": query("SELECT item_id, category, title, price, sold, sold_price, source, updated_at "
+                            "FROM listing_sample ORDER BY updated_at DESC LIMIT 20")}

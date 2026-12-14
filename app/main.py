@@ -21,7 +21,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
-from . import alerts, drafts, limits, store
+from . import alerts, drafts, limits, market, store
 from . import tools as tools_mod
 from .admin_api import router as admin_router
 from .config import settings
@@ -31,7 +31,7 @@ from .ml import MLError, get_ml
 from .rag import get_rag
 from .rules import GuardResult, get_rules
 from .schemas import (ActualRequest, ChatRequest, ChatResponse, FeedbackRequest, ListingDraftRequest,
-                      ListingDraftResponse, PredictRequest, RunRequest, StepTrace)
+                      ListingDraftResponse, ListingEvent, ListingImport, PredictRequest, RunRequest, StepTrace)
 from .security import User, allowed_kbs, deidentify, mask_output
 from .workflow import Engine, RunResult, get_workflows
 
@@ -313,7 +313,7 @@ async def ml_predict(model: str, req: PredictRequest, user: Annotated[User, Depe
 
 @app.post("/v1/ml/predictions/{pred_id}/actual")
 def ml_actual(pred_id: int, req: ActualRequest, user: Annotated[User, Depends(current_user)]) -> dict:
-    """나중에 확정된 실제값을 붙인다 (예: 실제 회수율). 버전별 정확도(MAE) 계산에 쓴다."""
+    """나중에 확정된 실제값을 붙인다 (예: 실제 판매 가격). 버전별 정확도(MAE) 계산에 쓴다."""
     if not user.may_use_tool("ml_predict"):
         raise HTTPException(403, "예측 모델 사용 권한이 없습니다")
     if not store.set_actual(pred_id, req.actual):
@@ -333,17 +333,21 @@ async def draft_listing(
     if not user.may_run("listing_draft"):
         raise HTTPException(403, "실행 권한이 없습니다: listing_draft")
     started = time.perf_counter()
+    rid = _new_id()
     de = deidentify(req.hint)
     try:
         d = await drafts.listing_draft(req.images, req.categories, de.text)
     except drafts.DraftInputError as e:
         raise HTTPException(400, str(e)) from e
+    # 학습된 ML 이 있으면 카테고리 보정 · 추천 가격 (예측은 이 request_id 로 남아 나중에 실제 결과와 맞춰 본다)
+    await market.enhance(d, req.categories, de.text, request_id=rid, user_id=user.id)
     title, m1 = mask_output(d.title)
     content, m2 = mask_output(d.content)
     resp = ListingDraftResponse(
-        request_id=uuid.uuid4().hex[:12], title=title, content=content, category=d.category,
+        request_id=rid, title=title, content=content, category=d.category,
         price=d.price, tags=d.tags, confidence=d.confidence, model=d.model, mock=d.mock,
         degraded=d.degraded, latency_ms=round((time.perf_counter() - started) * 1000, 1),
+        price_range=d.price_range, price_source=d.price_source, category_source=d.category_source,
     )
     store.write_audit({
         "request_id": resp.request_id, "user_id": user.id, "user_role": user.role,
@@ -357,6 +361,30 @@ async def draft_listing(
         "latency_ms": resp.latency_ms,
     })
     return resp
+
+
+def _market_user(user: User) -> None:
+    if not user.may_run("listing_draft"):
+        raise HTTPException(403, "실행 권한이 없습니다: listing_draft")
+
+
+@app.post("/v1/market/listings/events")
+def listing_event(req: ListingEvent, user: Annotated[User, Depends(current_user)]) -> dict:
+    """판매글의 실제 결과(등록·수정·판매완료·삭제). 학습 데이터로 쌓고 AI 초안의 정확도를 잰다."""
+    _market_user(user)
+    return market.record_event(req.event, req.item_id, draft_request_id=req.draft_request_id,
+                               category=req.category, title=req.title, price=req.price)
+
+
+@app.post("/v1/market/listings/import")
+def listing_import(req: ListingImport, user: Annotated[User, Depends(current_user)]) -> dict:
+    """이미 있는 판매글을 한 번에 넣는다 (처음 연동할 때 학습 데이터 채우기)."""
+    _market_user(user)
+    n = sum(1 for e in req.items if market.record_event(
+        e.event, e.item_id, draft_request_id=e.draft_request_id, category=e.category,
+        title=e.title, price=e.price, source="import"))
+    store.log_change(user.id, "ml", "listing_sample", "import", {"rows": n})
+    return {"ok": True, "imported": n}
 
 
 @app.get("/v1/workflows")

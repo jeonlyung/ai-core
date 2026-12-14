@@ -47,6 +47,9 @@ class Draft:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     ms: float = 0.0
+    price_range: list[int] | None = None   # ML 추천 가격 범위 [하한, 상한]
+    price_source: str | None = None        # ml | llm
+    category_source: str = "llm"           # ml | llm
 
 
 def validate_images(images: list[str]) -> list[str]:

@@ -1,9 +1,12 @@
 """예측 모델(ML) 연계.
 
-ai-core 는 모델을 학습하지 않는다. 데이터·ML 팀이 만든 모델(사내 ML 서빙 서버)을
-  · 등록부에 이름·버전·입력 항목(Feature)·주소로 등록하고
-  · 입력값을 검사해 호출하고 (워크플로우 tool 스텝 `ml_predict`, API `/v1/ml/{model}/predict`)
-  · 호출 이력과, 나중에 들어온 실제값으로 버전별 정확도(MAE)를 추적한다.
+  · 등록부에 이름·입력 항목(Feature)·버전을 둔다
+  · 버전 종류
+      trained : ai-core 가 쌓인 실제 결과로 직접 학습한 모델 (listing_ml.py, 콘솔의 "학습" 버튼)
+      http    : 사내 ML 서빙 서버 주소 (POST {"model","version","features"} → {"prediction", ...})
+      builtin : 코드에 넣어 둔 고정 모델
+  · 입력값을 검사해 호출하고 (워크플로우 tool 스텝 `ml_predict`, API `/v1/ml/{model}/predict`, 판매글 초안)
+  · 호출 이력과, 나중에 들어온 실제값으로 버전별 정확도(MAE·정확도)를 추적한다.
 적용 버전은 콘솔에서 바꾸며(재배포 없음) 변경 이력이 남는다.
 
 배포 기본값: app/ml_models.yaml · 관리자가 등록한 모델/버전: DB(ml_model, ml_version)
@@ -20,7 +23,7 @@ from typing import Any
 import httpx
 import yaml
 
-from . import store
+from . import listing_ml, store
 from .config import ROOT, settings
 
 MODELS_FILE = ROOT / "app" / "ml_models.yaml"
@@ -33,37 +36,7 @@ class MLError(ValueError):
     pass
 
 
-# --------------------------------------------------------------------------
-# 내장 예시 모델
-# --------------------------------------------------------------------------
-
-
-def recovery_rate_demo(f: dict[str, Any]) -> dict[str, Any]:
-    """예시 산식 — 실제 회수율 모델이 아니다. 화면·흐름 확인용."""
-    factors: list[tuple[str, float]] = []
-    score = 70.0
-    od = -min(f["overdue_days"] / 30 * 2.5, 35)
-    factors.append(("연체일수", od))
-    annual = f["monthly_income"] * 12
-    dti = f["debt_total"] / annual if annual > 0 else 10.0
-    d = -min(dti * 8, 30)
-    factors.append(("소득 대비 채무", d))
-    a = min((f.get("assets") or 0) / max(f["debt_total"], 1) * 15, 15)
-    factors.append(("보유재산", a))
-    e = 8.0 if f.get("employed") else -5.0
-    factors.append(("재직 여부", e))
-    g = -4.0 if f["age"] >= 65 else 0.0
-    if g:
-        factors.append(("고령", g))
-    score += sum(v for _, v in factors)
-    pred = round(max(0.0, min(100.0, score)), 1)
-    return {"prediction": pred,
-            "factors": [{"name": n, "effect": round(v, 1)} for n, v in sorted(factors, key=lambda x: x[1])]}
-
-
-BUILTINS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
-    "recovery_rate_demo": recovery_rate_demo,
-}
+BUILTINS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}  # 코드에 넣어 둔 고정 모델 (지금은 없음)
 
 
 # --------------------------------------------------------------------------
@@ -71,8 +44,12 @@ BUILTINS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 # --------------------------------------------------------------------------
 
 
-def _check_version_body(b: dict) -> dict:
+def _check_version_body(b: dict, *, allow_trained: bool = False) -> dict:
     kind = b.get("kind")
+    if kind == "trained" and allow_trained:
+        if b.get("algo") not in listing_ml.TRAINERS:
+            raise MLError(f"없는 학습 방식: {b.get('algo')}")
+        return b
     if kind == "builtin":
         if b.get("handler") not in BUILTINS:
             raise MLError(f"없는 내장 모델: {b.get('handler')} (있는 것: {', '.join(BUILTINS)})")
@@ -84,7 +61,7 @@ def _check_version_body(b: dict) -> dict:
         if not any(url.startswith(p) for p in settings.http_allowlist):
             raise MLError(f"허용 목록(http_allowlist)에 없는 주소입니다: {url}")
         return {"kind": "http", "endpoint": url, "note": str(b.get("note", ""))}
-    raise MLError("kind 는 builtin 또는 http")
+    raise MLError("kind 는 http 또는 builtin (trained 는 학습 버튼으로만 만든다)")
 
 
 def _check_model_body(b: dict) -> dict:
@@ -102,8 +79,11 @@ def _check_model_body(b: dict) -> dict:
             raise MLError(f"feature type 은 {FEATURE_TYPES} 중 하나")
         seen.add(f["name"])
         out.append({"type": "number", "required": True, **f})
+    trainer = b.get("trainer")
+    if trainer is not None and trainer not in listing_ml.TRAINERS:
+        raise MLError(f"없는 학습 방식: {trainer}")
     return {"description": str(b.get("description", "")), "task": str(b.get("task", "regression")),
-            "output": b.get("output") or {"name": "prediction"}, "features": out}
+            "output": b.get("output") or {"name": "prediction"}, "features": out, "trainer": trainer}
 
 
 class Registry:
@@ -133,8 +113,8 @@ class Registry:
             m = self.models.get(row["name"])
             if m is None or row["version"] in m["versions"]:
                 continue
-            m["versions"][row["version"]] = {**row["body"], "source": "admin",
-                                             "created_by": row["created_by"], "created_at": row["created_at"]}
+            m["versions"][row["version"]] = {**row["body"], "source": "trained" if row["body"].get("kind") == "trained"
+                                             else "admin", "created_by": row["created_by"], "created_at": row["created_at"]}
 
     def names(self) -> list[str]:
         return sorted(self.models)
@@ -156,7 +136,10 @@ class Registry:
             out.append({"name": name, "description": m["description"], "task": m["task"],
                         "output": m["output"], "features": m["features"], "source": m["source"],
                         "active": self.active(name), "default_active": m["default_active"],
-                        "versions": [{"version": v, **b} for v, b in m["versions"].items()]})
+                        "trainer": m.get("trainer"),
+                        # 학습 결과물(artifact)은 크고 화면에 필요 없어서 뺀다
+                        "versions": [{"version": v, **{k: x for k, x in b.items() if k != "artifact"}}
+                                     for v, b in m["versions"].items()]})
         return out
 
     # ---- 관리자 변경 ----------------------------------------------------
@@ -189,9 +172,47 @@ class Registry:
         if version not in m["versions"]:
             raise KeyError(version)
         before = self.active(name)
-        store.set_override(f"ml.active.{name}", None if version == m["default_active"] else version, user_id)
+        store.set_override(f"ml.active.{name}", None if version == m["default_active"] and m["default_active"]
+                           else version, user_id)
         store.log_change(user_id, "ml", name, "activate", {"from": before, "to": version})
         return before
+
+    def train(self, name: str, user_id: str, *, activate_if_better: bool = False) -> dict:
+        """쌓인 실제 결과로 새 버전을 학습한다. 20% 검증 데이터로 지금 적용 버전과 비교한 점수를 같이 돌려준다."""
+        m = self.get(name)
+        algo = m.get("trainer")
+        if not algo:
+            raise MLError(f"{name} 은 ai-core 에서 학습하는 모델이 아닙니다 (http 버전을 등록하세요)")
+        tr = listing_ml.TRAINERS[algo]
+        samples = store.listing_samples()
+        train, test = listing_ml.split(samples)
+        try:
+            artifact = tr["train"](train)
+        except listing_ml.TrainError as e:
+            raise MLError(str(e)) from None
+        new_eval = tr["eval"](artifact, test)
+        cur = self.active(name)
+        cur_eval = None
+        if cur and m["versions"][cur].get("kind") == "trained":
+            cur_eval = tr["eval"](m["versions"][cur]["artifact"], test)
+        n = 1 + sum(1 for b in m["versions"].values() if b.get("kind") == "trained")
+        version = f"t{n}"
+        while version in m["versions"]:
+            n += 1
+            version = f"t{n}"
+        body = {"kind": "trained", "algo": algo, "artifact": artifact, "trained_on": len(train),
+                "eval": new_eval, "note": f"학습 {len(train)}건 · 검증 {new_eval.get('n', 0)}건"}
+        store.add_ml_version(name, version, body, user_id)
+        better = _is_better(tr, new_eval, cur_eval)
+        store.log_change(user_id, "ml", name, "train", {"version": version, "eval": new_eval,
+                                                        "current": cur, "current_eval": cur_eval})
+        self.reload()
+        out = {"name": name, "version": version, "trained_on": len(train), "eval": new_eval,
+               "current": cur, "current_eval": cur_eval, "better": better, "activated": False}
+        if activate_if_better and better:
+            self.set_active(name, version, user_id)
+            out["activated"] = True
+        return out
 
     # ---- 예측 ----------------------------------------------------------
 
@@ -219,13 +240,17 @@ class Registry:
                       request_id: str = "", version: str | None = None) -> dict[str, Any]:
         m = self.get(name)
         ver = version or self.active(name)
+        if ver is None:
+            raise MLError(f"{name} 에 적용된 버전이 없습니다 (학습하거나 버전을 등록하세요)")
         if ver not in m["versions"]:
             raise KeyError(f"{name}/{ver}")
         clean = self.validate(name, features)
         vb = m["versions"][ver]
         t0 = time.perf_counter()
         try:
-            if vb["kind"] == "builtin":
+            if vb["kind"] == "trained":
+                res = listing_ml.TRAINERS[vb["algo"]]["predict"](vb["artifact"], clean)
+            elif vb["kind"] == "builtin":
                 res = BUILTINS[vb["handler"]](clean)
             else:
                 res = await _call_http(vb["endpoint"], name, ver, clean)
@@ -238,14 +263,25 @@ class Registry:
         ms = round((time.perf_counter() - t0) * 1000, 1)
         pid = store.add_prediction({"user_id": user_id, "request_id": request_id, "model": name,
                                     "version": ver, "features": clean, "output": res,
-                                    "prediction": pred, "ok": ok, "error": err, "ms": ms})
+                                    "prediction": pred, "label": res.get("label"), "ok": ok, "error": err,
+                                    "ms": ms})
         if not ok:
             raise MLError(f"예측 실패 ({name}/{ver}): {err}")
         return {"prediction_id": pid, "model": name, "version": ver, "prediction": pred,
                 "unit": m["output"].get("unit", ""), "output_name": m["output"].get("name", "prediction"),
                 "factors": res.get("factors") or res.get("explanation") or [],
                 "label": res.get("label"), "score": res.get("score"),
-                "builtin": vb["kind"] == "builtin", "ms": ms, "features": clean}
+                "range": res.get("range"), "basis": res.get("basis"), "top": res.get("top"),
+                "builtin": vb["kind"] == "builtin", "kind": vb["kind"], "ms": ms, "features": clean}
+
+
+def _is_better(tr: dict, new: dict, cur: dict | None) -> bool:
+    key = tr["score"]
+    if not new.get("n") or new.get(key) is None:
+        return False
+    if not cur or cur.get(key) is None:
+        return True
+    return new[key] < cur[key] if tr["better"] == "lower" else new[key] > cur[key]
 
 
 def _coerce(f: dict, raw: Any) -> Any:
@@ -293,8 +329,10 @@ async def _call_http(url: str, name: str, version: str, features: dict) -> dict:
 
 
 def format_prediction(p: dict) -> str:
-    lines = [f"{p['model']} ({p['version']}{', 예시 산식' if p['builtin'] else ''}): "
-             f"{p['output_name']} = {p['prediction']}{p['unit']}"]
+    value = p["label"] if p.get("label") is not None else f"{p['prediction']}{p['unit']}"
+    lines = [f"{p['model']} ({p['version']}): {p['output_name']} = {value}"
+             + (f" (범위 {p['range'][0]}~{p['range'][1]}{p['unit']})" if p.get("range") else "")
+             + (f" · 근거 {p['basis']}" if p.get("basis") else "")]
     for f in p.get("factors") or []:
         if isinstance(f, dict) and "name" in f:
             lines.append(f"- {f['name']}: {f.get('effect', '')}")

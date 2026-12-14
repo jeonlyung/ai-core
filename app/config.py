@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     # --- 이미지 → 글 초안 (판매글 등) ----------------------------------------
     draft_max_images: int = 4
     draft_max_image_bytes: int = 4_000_000  # base64 를 풀었을 때 한 장 크기
+    # 판매글 초안에 ML(카테고리 보정·추천 가격)을 쓸지. 적용된 ML 버전이 없으면 켜져 있어도 LLM 값만 쓴다
+    listing_ml_enabled: bool = True
+    listing_category_min_conf: float = 0.8  # LLM 이 고른 카테고리를 ML 이 뒤집으려면 이만큼 확실해야
 
     # --- 워크플로우 ----------------------------------------------------
     default_workflow: str = "rag_qa"

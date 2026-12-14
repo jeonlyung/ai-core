@@ -13,7 +13,8 @@
   업무 규칙    GET  /admin/api/rules · /rules/{id} · /rules/hits    PUT /rules/{id}
                POST /admin/api/rules/{id}/enabled · /rules/{id}/reset · /rules/test   DELETE /rules/{id}
   ML 모델      GET  /admin/api/ml/models · /ml/predictions · /ml/models/{name}/metrics
-               POST /admin/api/ml/models · /ml/models/{name}/versions · /active · /predict
+               POST /admin/api/ml/models · /ml/models/{name}/versions · /active · /predict · /train
+  중고장터     GET  /admin/api/market/stats
   보안·알림    GET  /admin/api/security · /alerts      POST /admin/api/security/purge
 
 관리자가 바꾼 내용(프롬프트·모델·규칙·ML·평가·내보내기)은 모두 change_log 에 남는다.
@@ -536,6 +537,23 @@ async def ml_test(name: str, body: MLTest, user: Admin) -> dict:
         raise HTTPException(404, "없는 모델/버전") from None
     except MLError as e:
         raise HTTPException(400, str(e)) from None
+
+
+@router.post("/ml/models/{name}/train")
+def ml_train(name: str, user: Admin, activate_if_better: bool = False) -> dict:
+    """쌓인 실제 결과로 새 버전 학습. 검증 점수를 지금 적용 버전과 비교해 돌려준다."""
+    try:
+        return get_ml().train(name, user.id, activate_if_better=activate_if_better)
+    except KeyError:
+        raise HTTPException(404, f"없는 모델: {name}") from None
+    except MLError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.get("/market/stats")
+def market_stats(user: Admin) -> dict:
+    """중고장터 학습 데이터 현황."""
+    return store.listing_stats()
 
 
 @router.get("/ml/predictions")

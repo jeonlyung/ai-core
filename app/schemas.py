@@ -107,3 +107,21 @@ class ListingDraftResponse(BaseModel):
     mock: bool = False  # LLM_MODE=mock 으로 만든 고정 초안인지
     degraded: bool = False  # 모델 장애·출력 오류로 기본 틀을 준 것인지
     latency_ms: float = 0.0
+    price_range: list[int] | None = None  # ML 추천 가격 범위
+    price_source: str | None = None  # ml(학습 모델) | llm(사진 보고 짐작) | None
+    category_source: str = "llm"  # ml | llm
+
+
+class ListingEvent(BaseModel):
+    """업무 시스템이 알려 주는 판매글의 실제 결과 (학습 데이터 · 정확도 측정용)."""
+
+    event: Literal["posted", "updated", "sold", "unsold", "deleted"]
+    item_id: str = Field(min_length=1, max_length=64)
+    draft_request_id: str | None = Field(default=None, max_length=64)  # AI 초안을 받아 쓴 글이면 그 request_id
+    category: str | None = Field(default=None, max_length=20)
+    title: str | None = Field(default=None, max_length=200)
+    price: int | None = Field(default=None, ge=0, le=100_000_000)  # sold 면 판매 가격(없으면 등록 가격)
+
+
+class ListingImport(BaseModel):
+    items: list[ListingEvent] = Field(max_length=5000)

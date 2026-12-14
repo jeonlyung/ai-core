@@ -1,21 +1,21 @@
-# 예측 모델 등록부 (배포 기본값). 콘솔 > ML 모델 에서 새 버전(사내 ML 서버 주소)을 등록하고 적용 버전을 바꾼다.
-#   kind builtin : ai-core 안의 예시 산식 (실제 모델이 준비되기 전 흐름 확인용)
-#   kind http    : 사내 ML 서빙 주소로 POST {"model","version","features"} → {"prediction", ...}
+# 예측 모델 등록부 (배포 기본값). 버전은 콘솔 > ML 모델 에서 만든다.
+#   trainer 가 있는 모델 : 콘솔의 "학습" 버튼으로 쌓인 실제 결과를 학습해 새 버전(t1, t2 …)을 만든다
+#   http 버전           : 사내 ML 서빙 주소 POST {"model","version","features"} → {"prediction", ...}
+# 버전이 없거나 적용 전이면 판매글 초안은 기존처럼 LLM 값만 쓴다.
 models:
-  recovery_rate:
-    description: 채무자 회수율 예측 (%) — v1 은 예시 산식, 실제 모델로 교체
+  listing_price:
+    description: 중고장터 추천 가격 (원) — 판매자가 올린 가격·판매완료 가격으로 학습
     task: regression
-    output: {name: recovery_rate, unit: "%", min: 0, max: 100}
+    trainer: listing_price
+    output: {name: price, unit: "원"}
     features:
-      - {name: overdue_days,   type: number, min: 0, max: 20000, label: 연체일수}
-      - {name: debt_total,     type: number, min: 0,             label: 채무총액(만원)}
-      - {name: monthly_income, type: number, min: 0,             label: 월소득(만원)}
-      - {name: assets,         type: number, min: 0, required: false, default: 0, label: 보유재산(만원)}
-      - {name: age,            type: number, min: 0, max: 120,   label: 나이}
-      - {name: employed,       type: bool,   required: false, default: false, label: 재직 여부}
-    active: v1
-    versions:
-      v1:
-        kind: builtin
-        handler: recovery_rate_demo
-        note: 예시 산식 (연체·부채비율·재산·재직으로 계산). 실제 예측값이 아님
+      - {name: category, type: string, required: false, default: "", label: 카테고리 코드}
+      - {name: text,     type: string, label: 물건 이름·특징}
+
+  listing_category:
+    description: 중고장터 카테고리 분류 — 판매자가 최종으로 고른 카테고리로 학습
+    task: classification
+    trainer: listing_category
+    output: {name: category}
+    features:
+      - {name: text, type: string, label: 물건 이름·특징}
