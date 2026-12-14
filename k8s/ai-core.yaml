@@ -30,7 +30,7 @@ spec:
         fsGroup: 10001          # 이미지 안의 aicore 사용자(10001)가 PVC 에 쓸 수 있게
       containers:
         - name: ai-core
-          image: ghcr.io/jeonlyung/ai-core:v0.3.0
+          image: ghcr.io/jeonlyung/ai-core:v0.4.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8010
