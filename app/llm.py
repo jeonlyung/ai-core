@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from . import routing
 from .config import settings
 
 
@@ -87,7 +88,7 @@ class LLMClient:
         temperature: float = 0.2,
         max_tokens: int | None = None,
     ) -> LLMResult:
-        model = model or settings.model_for(purpose)
+        model = model or routing.model_for(purpose)
         t0 = time.perf_counter()
 
         if settings.llm_mode == "mock":
@@ -100,7 +101,8 @@ class LLMClient:
             raise LLMError("서킷 브레이커 열림 - LLM 호출을 일시 차단 중")
 
         last: Exception | None = None
-        candidates = [model] + ([settings.model_fallback] if settings.model_fallback else [])
+        fallback = routing.model_for("fallback")
+        candidates = [model] + ([fallback] if fallback and fallback != model else [])
         attempt = 0
         for cand in candidates:
             for _ in range(settings.llm_retries + 1):
@@ -127,7 +129,7 @@ class LLMClient:
         model: str | None = None,
         temperature: float = 0.2,
     ) -> AsyncIterator[str]:
-        model = model or settings.model_for(purpose)
+        model = model or routing.model_for(purpose)
         if settings.llm_mode == "mock":
             text = _mock_generate(messages)
             for i in range(0, len(text), 24):
@@ -184,12 +186,8 @@ class LLMClient:
             ids, ok, err = [], False, str(e)
         return {
             "mode": settings.llm_mode, "ok": ok, "models": ids, "error": err,
-            "breaker_open": self.breaker.open, "routing": {
-                "answer": settings.model_answer,
-                "classify": settings.model_classify,
-                "summarize": settings.model_summarize,
-                "fallback": settings.model_fallback or None,
-            },
+            "breaker_open": self.breaker.open,
+            "routing": {r["purpose"]: r["effective"] or None for r in routing.routes()},
             **self.stats,
         }
 
@@ -276,6 +274,9 @@ def _mock_generate(messages: list[dict[str, str]]) -> str:
     question = sec.get("질문", sec.get("요청", user))[:300].strip()
 
     out: list[str] = []
+    for name in ("규칙 판단", "예측 모델"):   # 심사 지원(review) 프롬프트
+        if sec.get(name):
+            out.append(f"[{name}]\n{sec[name][:600]}\n")
     if docs and docs not in ("(없음)", "(검색 결과 없음)"):
         blocks = [b.strip() for b in docs.split("\n\n") if b.strip()][:3]
         out.append(f"'{question}' 에 대해 확인된 내용은 다음과 같습니다.\n")
