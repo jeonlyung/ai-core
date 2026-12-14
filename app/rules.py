@@ -7,7 +7,7 @@
               match  keywords(하나라도 포함) / regex
               action block(거절) | warn(기록만) | mask(가림) | append(문구 덧붙임)
   decision  업무 판단 규칙. 워크플로우의 `type: rule` 스텝이 쓴다.
-              ruleset 묶음 이름 (예: debt_review)
+              ruleset 묶음 이름 (app/rules/*.yaml 의 rulesets)
               when   {all: [조건...]} 또는 {any: [조건...]}, 조건 = {field, op, value}
               result 판단 결과, reason 사유 (${필드} 치환)
             우선순위(priority 작은 것)가 먼저. 처음 걸린 규칙의 result 가 결론, 걸린 규칙은 모두 사유로 남긴다.

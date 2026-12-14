@@ -274,9 +274,6 @@ def _mock_generate(messages: list[dict[str, str]]) -> str:
     question = sec.get("질문", sec.get("요청", user))[:300].strip()
 
     out: list[str] = []
-    for name in ("규칙 판단", "예측 모델"):   # 심사 지원(review) 프롬프트
-        if sec.get(name):
-            out.append(f"[{name}]\n{sec[name][:600]}\n")
     if docs and docs not in ("(없음)", "(검색 결과 없음)"):
         blocks = [b.strip() for b in docs.split("\n\n") if b.strip()][:3]
         out.append(f"'{question}' 에 대해 확인된 내용은 다음과 같습니다.\n")

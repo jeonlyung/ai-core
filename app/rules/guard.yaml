@@ -43,15 +43,3 @@ rules:
     priority: 60
     match:
       keywords: [반드시 승인, 100% 보장, 무조건 가능]
-
-  - id: G-OUT-REVIEW
-    kind: guard
-    name: 심사 참고용 문구
-    description: 심사 지원 답변 끝에 책임 한계 문구를 붙인다
-    stage: output
-    action: append
-    priority: 90
-    workflows: [debt_review]
-    match:
-      regex: '\S'
-    message: ※ 본 결과는 심사 참고용이며, 최종 판단은 심사 담당자가 합니다.

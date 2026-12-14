@@ -209,7 +209,7 @@ async def now(ctx: ToolContext) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "model": {"type": "string", "description": "모델 이름 (예: recovery_rate)"},
+            "model": {"type": "string", "description": "모델 이름 (ML 모델 등록부의 이름)"},
             "features": {"type": "object", "description": "입력값. 모델에 없는 항목은 무시"},
         },
         "required": ["model", "features"],

@@ -17,14 +17,9 @@ roles:
     tools: [search_documents, now, calculator]
     workflows: [rag_qa, summarize]
   analyst:
-    kbs: [kb_public, kb_ops, kb_hr, kb_review]
+    kbs: [kb_public, kb_ops, kb_hr]
     tools: [search_documents, now, calculator, http_call, ml_predict]
-    workflows: [rag_qa, summarize, agent_qa, doc_report, debt_review]
-  # 심사 담당 (SSO 에서 이 역할로 들어오는 사용자용 예시)
-  reviewer:
-    kbs: [kb_public, kb_review]
-    tools: [search_documents, now, ml_predict]
-    workflows: [rag_qa, debt_review]
+    workflows: [rag_qa, summarize, agent_qa, doc_report]
   # 업무 시스템이 서버끼리 부를 때 쓰는 계정 (예: 댕댕이월드 중고장터 AI 글쓰기)
   service:
     kbs: [kb_dangdang]
@@ -63,4 +58,4 @@ users:
     token_env: AI_CORE_API_KEY   # 댕댕이월드(Spring)와 같은 value.env 값을 같이 쓴다
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
-all_kbs: [kb_public, kb_ops, kb_hr, kb_review, kb_restricted, kb_dangdang]
+all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang]
