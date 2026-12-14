@@ -203,7 +203,7 @@
           <select id="rt-ruleset"></select>
           <button class="primary" id="rt-go">시험</button>
         </div>
-        <textarea id="rt-text" rows="4" placeholder="정책: 검사할 글 / 판단 규칙: 입력값 JSON 예) {&quot;overdue_days&quot;: 120, &quot;debt_total&quot;: 3000, &quot;age&quot;: 45}"></textarea>
+        <textarea id="rt-text" rows="4" placeholder="정책: 검사할 글 / 판단 규칙: 입력값 JSON 예) {&quot;price&quot;: 0, &quot;category&quot;: &quot;FOOD&quot;}"></textarea>
         <div id="rt-out"></div>
       </div>
       <div class="col panel"><h3>최근 적중</h3><div class="scroll"><table id="r-hits"></table></div></div>
@@ -436,6 +436,7 @@ function changeText(c){
     route:`${d.from||'-'} → ${d.to||'-'}`, enable:'켬', disable:'끔', delete:d.how==='hidden'?'숨김(기본 규칙)':'삭제',
     reset:'기본값으로 되돌림', create_model:`모델 등록 (${(d.features||[]).join(', ')})`,
     add_version:`버전 ${d.version} 등록 (${d.kind}${d.endpoint?' '+d.endpoint:''})`,
+    train:`학습 ${d.version} · ${evalText(d.eval)}`, import:`학습 데이터 ${d.rows}건 가져옴`,
     purge:`보관기간 정리 이력 ${d.audit||0}건 · 메모리 ${d.memory||0}건`,
     run:`실행 #${d.id} 통과 ${d.passed}`, export:`${d.rows}건 내보내기`, export_csv:`${d.rows}건 CSV`, reload:`청크 ${d.chunks}`};
   return map[c.action] || c.action;
@@ -638,8 +639,8 @@ let ruleData = null, curRule = null;
 const RULE_TEMPLATES = {
   guard: {id:'G-NEW-01', kind:'guard', name:'새 입출력 정책', description:'', stage:'input', action:'warn',
           priority:100, workflows:['*'], match:{keywords:['예시어'], regex:''}, message:''},
-  decision: {id:'D-NEW-01', kind:'decision', ruleset:'debt_review', name:'새 판단 규칙', description:'', priority:100,
-             when:{all:[{field:'overdue_days', op:'>=', value:180}]}, result:'결과', reason:'연체 ${overdue_days}일'},
+  decision: {id:'D-NEW-01', kind:'decision', ruleset:'', name:'새 판단 규칙', description:'', priority:100,
+             when:{all:[{field:'price', op:'>=', value:100000}]}, result:'결과', reason:'가격 ${price}원'},
 };
 const META_KEYS = ['source','version','changed_by','changed_at','hits_30d','history'];
 function ruleSummary(r){
@@ -738,15 +739,21 @@ async function openMl(name){
   const m = mlData.find(x=>x.name===name); if(!m) return;
   curMl = name;
   $('#ml-view').innerHTML = `<h3>${esc(m.name)} <span class="sub">${esc(m.description)}</span></h3>
-    <div class="sub">출력: ${esc(m.output.name||'prediction')} ${esc(m.output.unit||'')} · 입력 항목 ${m.features.length}개</div>
+    <div class="sub">출력: ${esc(m.output.name||'prediction')} ${esc(m.output.unit||'')} · 입력 항목 ${m.features.length}개
+      ${m.active?'':' · <span class="warn">적용된 버전 없음 — 판매글 초안은 LLM 값만 씁니다</span>'}</div>
+    ${m.trainer?`<div class="panel" style="margin-top:8px"><h3>학습 <span class="sub">쌓인 실제 등록·판매 결과로 새 버전을 만듭니다 (20%는 검증용으로 떼어 둠)</span></h3>
+      <div id="ml-data" class="sub">학습 데이터 불러오는 중…</div>
+      <div class="form" style="margin-top:6px"><button class="primary" id="ml-train">학습</button>
+        <label class="inline"><input type="checkbox" id="ml-train-act"> 지금 버전보다 좋으면 바로 적용</label></div>
+      <div id="ml-train-out"></div></div>`:''}
     <h3 style="margin-top:10px">버전</h3>
-    <table><tr><th>버전</th><th>방식</th><th>메모</th><th>호출</th><th>실패율</th><th>평균ms</th><th>MAE(실제값 n)</th><th></th></tr>
+    <table><tr><th>버전</th><th>방식</th><th>학습 시 검증</th><th>호출</th><th>실패율</th><th>평균ms</th><th>실제 결과 대비 (n)</th><th></th></tr>
     ${m.versions.map(v=>{ const k = m.metrics.find(x=>x.version===v.version)||{};
       return `<tr><td><b>${esc(v.version)}</b>${v.version===m.active?' <span class="tag ok">적용 중</span>':''}</td>
-      <td>${esc(v.kind)}<div class="sub">${esc(v.endpoint||v.handler||'')}</div></td><td class="sub">${esc(v.note)}</td>
+      <td>${esc(v.kind)}<div class="sub">${esc(v.endpoint||v.handler||v.note||'')}</div></td><td class="sub">${esc(evalText(v.eval))}</td>
       <td>${k.calls||0}</td><td class="${k.error_rate>0.1?'bad':''}">${k.calls?(k.error_rate*100).toFixed(1)+'%':'-'}</td>
-      <td>${k.avg_ms??'-'}</td><td>${k.mae??'-'} (${k.labeled||0})</td>
-      <td>${v.version===m.active?'':`<button class="sm" data-act="${esc(v.version)}">적용</button>`}</td></tr>`; }).join('')}</table>
+      <td>${k.avg_ms??'-'}</td><td>${esc(actualText(m, k))} (${k.labeled||0})</td>
+      <td>${v.version===m.active?'':`<button class="sm" data-act="${esc(v.version)}">적용</button>`}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">버전 없음</td></tr>'}</table>
     <details style="margin-top:8px"><summary class="sub">+ 새 버전 등록 (사내 ML 서버 주소)</summary>
       <div class="form" style="margin-top:6px"><input id="mv-ver" placeholder="버전 (예: v2)" style="width:110px">
         <input id="mv-url" placeholder="http://ml-serving.../predict" style="width:280px">
@@ -780,19 +787,45 @@ async function openMl(name){
     $('#ml-view').querySelectorAll('[data-f]').forEach(i=>{ if(i.value!=='') features[i.dataset.f] = i.value; });
     try{
       const p = await api(`/admin/api/ml/models/${encodeURIComponent(name)}/predict`, {method:'POST', body:JSON.stringify({features, version:$('#mt-ver').value})});
-      $('#mt-out').innerHTML = `<div class="msg ok"><b>${esc(p.output_name)} = ${esc(p.prediction)}${esc(p.unit)}</b> · ${esc(p.version)}${p.builtin?' (예시 산식)':''} · ${p.ms}ms · #${p.prediction_id}</div>`
-        + (p.factors||[]).map(f=>`<span class="tag">${esc(f.name)} ${esc(f.effect)}</span>`).join('');
+      $('#mt-out').innerHTML = `<div class="msg ok"><b>${esc(p.output_name)} = ${esc(p.label??p.prediction)}${p.label?` (확신 ${(p.prediction*100).toFixed(0)}%)`:esc(p.unit)}</b>
+        ${p.range?` · 범위 ${esc(p.range[0])}~${esc(p.range[1])}`:''}${p.basis?` · ${esc(p.basis)}`:''} · ${esc(p.version)} · ${p.ms}ms · #${p.prediction_id}</div>`
+        + (p.top||[]).map(t=>`<span class="tag">${esc(t.label)} ${esc(t.p)}</span>`).join('');
       loadPreds(name);
     }catch(e){ fail($('#mt-out'), e); }
   };
+  if(m.trainer){
+    api('/admin/api/market/stats').then(st=>{
+      $('#ml-data').innerHTML = `판매글 ${st.total}건 (삭제 ${st.deleted}) · ` + st.by_category.map(c=>
+        `<span class="tag">${esc(c.category)} ${c.n}건 · 판매완료 ${c.sold||0} · AI 초안 ${c.from_ai||0}</span>`).join('');
+    }).catch(e=>fail($('#ml-data'), e));
+    $('#ml-train').onclick = async () => {
+      $('#ml-train-out').innerHTML = '<span class="muted">학습 중…</span>';
+      try{
+        const r = await api(`/admin/api/ml/models/${encodeURIComponent(name)}/train?activate_if_better=${$('#ml-train-act').checked}`, {method:'POST'});
+        $('#ml-train-out').innerHTML = `<div class="msg ${r.better?'ok':'warn'}"><b>${esc(r.version)}</b> 학습 ${r.trained_on}건 · 검증 ${esc(evalText(r.eval))}
+          ${r.current?` / 지금 적용(${esc(r.current)}) ${esc(evalText(r.current_eval)||'비교 불가')}`:''} →
+          ${r.better?'더 좋음':'더 좋지 않음'}${r.activated?' · <b>적용함</b>':''}</div>`;
+        setTimeout(loadMl, 300);
+      }catch(e){ fail($('#ml-train-out'), e); }
+    };
+  }
   loadPreds(name);
+}
+function evalText(e){
+  if(!e || !e.n) return '';
+  if(e.accuracy!=null) return `정확도 ${(e.accuracy*100).toFixed(1)}% (${e.n}건)`;
+  return `오차 ${Number(e.mae).toLocaleString()}원 · ${(e.mape*100).toFixed(0)}% · 범위 적중 ${(e.in_range*100).toFixed(0)}% (${e.n}건)`;
+}
+function actualText(m, k){
+  if(m.task==='classification') return k.accuracy!=null ? `정확도 ${(k.accuracy*100).toFixed(1)}%` : '-';
+  return k.mae!=null ? `오차 ${Number(k.mae).toLocaleString()}${m.output.unit||''}${k.mape!=null?' · '+(k.mape*100).toFixed(0)+'%':''}` : '-';
 }
 async function loadPreds(name){
   try{
     const rows = await api('/admin/api/ml/predictions?limit=30&model='+encodeURIComponent(name));
     $('#ml-preds').innerHTML = '<tr><th>#</th><th>시각</th><th>버전</th><th>결과</th><th>실제값</th><th>호출</th></tr>'
       + rows.map(r=>`<tr><td>${r.id}</td><td>${esc(ts(r.ts).slice(5))}</td><td>${esc(r.version)}</td>
-        <td class="${r.ok?'':'bad'}">${r.ok?esc(r.prediction):esc(r.error)}</td><td>${r.actual??'-'}</td>
+        <td class="${r.ok?'':'bad'}">${r.ok?esc(r.label??r.prediction):esc(r.error)}</td><td>${esc(r.actual_label??r.actual??'-')}</td>
         <td class="sub">${esc(r.user_id)} ${esc(r.request_id)}</td></tr>`).join('');
   }catch(e){ fail($('#ml-preds'), e); }
 }
