@@ -1,4 +1,4 @@
-"""업무 규칙 · ML 연계 · 심사 지원 워크플로우 · 보안(SSO·암호화·사용량·보관기간) · 알림."""
+"""업무 규칙 · 중고장터 ML(학습·초안 보강·정확도) · 보안(SSO·암호화·사용량·보관기간) · 알림."""
 
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ ADMIN = {"Authorization": "Bearer admin-token"}
 ANALYST = {"Authorization": "Bearer analyst-token"}
 VIEWER = {"Authorization": "Bearer viewer-token"}
 
-APPLICANT = {"question": "검토 의견 정리", "overdue_days": 120, "debt_total": 3000,
-             "monthly_income": 200, "assets": 500, "age": 45, "employed": True}
 
 
 # --------------------------------------------------------------------------
@@ -80,7 +78,7 @@ def test_base_rule_edit_hide_and_reset():
     {"kind": "guard", "stage": "input", "action": "block", "match": {"keywords": ["x"]}},  # message 없음
     {"kind": "guard", "stage": "input", "action": "warn", "match": {"regex": "("}},      # 정규식 오류
     {"kind": "guard", "stage": "nope", "action": "warn", "match": {"keywords": ["x"]}},
-    {"kind": "decision", "ruleset": "debt_review", "when": {"all": [{"field": "a", "op": "~"}]}, "result": "x"},
+    {"kind": "decision", "ruleset": "t_check", "when": {"all": [{"field": "a", "op": "~"}]}, "result": "x"},
     {"kind": "decision", "ruleset": "nope", "when": {"all": [{"field": "a", "op": ">", "value": 1}]}, "result": "x"},
 ])
 def test_rule_validation(bad):
@@ -93,102 +91,201 @@ def test_rules_are_admin_only():
 
 
 # --------------------------------------------------------------------------
-# 판단 규칙 (decision)
+# 판단 규칙 (decision) — 엔진 동작만 본다. 기본 배포에는 업무 판단 규칙이 없으므로 시험용 묶음을 쓴다
 # --------------------------------------------------------------------------
+
+TEST_RULESET = """
+rulesets:
+  t_check: {description: 시험용, default: 통과}
+rules:
+  - {id: T-010, kind: decision, ruleset: t_check, name: 고가, priority: 10,
+     when: {all: [{field: price, op: ">=", value: 1000000}]}, result: 고가 확인, reason: "가격 ${price}원"}
+  - {id: T-020, kind: decision, ruleset: t_check, name: 나눔, priority: 20,
+     when: {all: [{field: price, op: "==", value: 0}]}, result: 나눔}
+  - {id: T-030, kind: decision, ruleset: t_check, name: 사료, priority: 30,
+     when: {any: [{field: category, op: in, value: [FOOD]}, {field: title, op: contains, value: 사료}]},
+     result: 유통기한 확인}
+"""
+
+
+@pytest.fixture
+def test_rules(tmp_path, monkeypatch):
+    import shutil
+    shutil.copy(settings.rules_dir / "guard.yaml", tmp_path / "guard.yaml")
+    (tmp_path / "t_check.yaml").write_text(TEST_RULESET, encoding="utf-8")
+    monkeypatch.setattr(settings, "rules_dir", tmp_path)
+    get_rules().reload()
+    yield get_rules()
+    monkeypatch.undo()
+    get_rules().reload()
 
 
 @pytest.mark.parametrize("facts,decision", [
-    ({"age": 17, "overdue_days": 120, "debt_total": 100, "monthly_income": 100}, "심사 불가"),
-    ({"age": 40, "overdue_days": 10, "debt_total": 100, "monthly_income": 100}, "사전 상담 안내"),
-    ({"age": 40, "overdue_days": 100, "debt_total": 3000, "monthly_income": 100}, "개인채무조정 검토"),
-    ({"age": 40, "overdue_days": 45, "debt_total": 3000, "monthly_income": 100}, "초기 채무조정 검토"),
-    ({"age": 40, "overdue_days": 100, "debt_total": 200000, "monthly_income": 100}, "법원 절차 안내 검토"),
-    ({"age": "40", "overdue_days": "1,000", "debt_total": "3000", "monthly_income": "100"}, "개인채무조정 검토"),
+    ({"price": "1,500,000", "category": "TOY"}, "고가 확인"),
+    ({"price": 0, "category": "TOY"}, "나눔"),
+    ({"price": 5000, "category": "FOOD"}, "유통기한 확인"),
+    ({"price": 5000, "category": "TOY", "title": "강아지 사료 2kg"}, "유통기한 확인"),
+    ({"price": 5000, "category": "TOY"}, "통과"),
 ])
-def test_decision_rules(facts, decision):
-    d = get_rules().decide("debt_review", facts)
-    assert d["decision"] == decision
+def test_decision_rules(test_rules, facts, decision):
+    assert test_rules.decide("t_check", facts)["decision"] == decision
 
 
-def test_decision_reports_missing_and_default():
-    d = get_rules().decide("debt_review", {"age": 40})
-    assert d["default_used"] and d["decision"] == "일반 심사"
-    assert "overdue_days" in d["missing"]
+def test_decision_reports_missing_and_admin_save(test_rules):
+    d = test_rules.decide("t_check", {"category": "TOY"})
+    assert d["default_used"] and "price" in d["missing"]
+    body = {"kind": "decision", "ruleset": "t_check", "name": "중간가", "priority": 15, "result": "중간",
+            "when": {"all": [{"field": "price", "op": ">=", "value": 500000}]}}
+    assert client.put("/admin/api/rules/T-015", json=body, headers=ADMIN).status_code == 200
+    assert test_rules.decide("t_check", {"price": 600000})["decision"] == "중간"
+    client.delete("/admin/api/rules/T-015", headers=ADMIN)
 
 
 # --------------------------------------------------------------------------
-# ML 연계
+# 중고장터 ML: 실제 결과 수집 → 학습 → 초안 보강 → 정확도
 # --------------------------------------------------------------------------
 
+SERVICE = {"Authorization": "Bearer dangdang-service-token"}
+CATS = {"FOOD": "사료/간식", "TOY": "장난감", "WEAR": "옷", "WALK": "산책용품", "ETC": "기타"}
+PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+_SEED = [
+    ("FOOD", "강아지 사료 로얄캐닌 2kg", 25000), ("FOOD", "사료 소분 1kg 새상품", 12000),
+    ("FOOD", "져키 간식 대용량", 9000), ("FOOD", "강아지 간식 껌 세트", 7000),
+    ("TOY", "노즈워크 장난감 매트", 15000), ("TOY", "터그 장난감 로프", 5000),
+    ("TOY", "삑삑이 공 장난감 3개", 4000), ("TOY", "노즈워크 담요 장난감", 13000),
+    ("WEAR", "강아지 패딩 옷 M 사이즈", 18000), ("WEAR", "강아지 우비 레인코트", 11000),
+    ("WEAR", "겨울 패딩 조끼 옷 S", 16000), ("WEAR", "강아지 니트 옷", 9000),
+    ("WALK", "리드줄 하네스 세트", 14000), ("WALK", "자동 리드줄 5m", 12000),
+    ("WALK", "산책 가방 리드줄", 10000), ("WALK", "하네스 가슴줄 M", 13000),
+] * 2
 
-def test_ml_predict_api_permission_and_validation():
-    feats = {k: v for k, v in APPLICANT.items() if k != "question"}
-    r = client.post("/v1/ml/recovery_rate/predict", json={"features": feats}, headers=ANALYST)
+
+def _seed():
+    items = [{"event": "posted", "item_id": f"seed-{i}", "category": c, "title": t, "price": p}
+             for i, (c, t, p) in enumerate(_SEED)]
+    items[0] = {**items[0], "event": "sold", "price": 22000}  # 판매완료 가격
+    r = client.post("/v1/market/listings/import", json={"items": items}, headers=SERVICE)
+    assert r.status_code == 200 and r.json()["imported"] == len(items)
+
+
+def test_listing_events_permission_and_masking():
+    assert client.post("/v1/market/listings/events", json={"event": "posted", "item_id": "x"},
+                       headers=VIEWER).status_code == 403
+    client.post("/v1/market/listings/events", headers=SERVICE, json={
+        "event": "posted", "item_id": "pii-1", "category": "TOY", "title": "공 장난감 010-1234-5678 연락", "price": 3000})
+    row = store.query("SELECT title FROM listing_sample WHERE item_id = 'pii-1'")[0]
+    assert "1234-5678" not in row["title"]
+    client.post("/v1/market/listings/events", json={"event": "deleted", "item_id": "pii-1"}, headers=SERVICE)
+    assert all(s["item_id"] != "pii-1" for s in store.listing_samples())
+
+
+def test_training_needs_enough_data():
+    store.execute("DELETE FROM listing_sample")
+    r = client.post("/admin/api/ml/models/listing_price/train", headers=ADMIN)
+    assert r.status_code == 400 and "부족" in r.json()["detail"]
+
+
+def test_draft_without_trained_model_keeps_llm_values():
+    store.set_override("ml.active.listing_price", None, "test")
+    store.set_override("ml.active.listing_category", None, "test")
+    from app.ml import get_ml
+    get_ml().reload()
+    if get_ml().active("listing_price"):
+        pytest.skip("다른 테스트가 이미 적용 버전을 만들었음")
+    b = client.post("/v1/drafts/listing", json={"images": [PNG], "categories": CATS, "hint": "노즈워크 장난감"},
+                    headers=SERVICE).json()
+    assert b["price_source"] is None and b["category_source"] == "llm"
+
+
+def test_train_activate_and_enhance_draft():
+    _seed()
+    t = client.post("/admin/api/ml/models/listing_price/train?activate_if_better=true", headers=ADMIN)
+    assert t.status_code == 200, t.text
+    tp = t.json()
+    assert tp["version"].startswith("t") and tp["eval"]["n"] > 0 and tp["activated"] is True
+    tc = client.post("/admin/api/ml/models/listing_category/train?activate_if_better=true", headers=ADMIN).json()
+    assert tc["eval"]["accuracy"] is not None and tc["activated"] is True
+
+    # 학습 결과물(artifact)은 목록에 나오지 않는다
+    models = {m["name"]: m for m in client.get("/admin/api/ml/models", headers=ADMIN).json()}
+    assert all("artifact" not in v for v in models["listing_price"]["versions"])
+
+    # 메모만으로는 '기타'로 빠지는 물건을 ML 이 바로잡고, 가격은 비슷한 상품 기준
+    b = client.post("/v1/drafts/listing", headers=SERVICE,
+                    json={"images": [PNG], "categories": CATS, "hint": "겨울 니트 조끼"}).json()
+    assert b["category"] == "WEAR" and b["category_source"] == "ml"   # 키워드 표에는 없는 말
+    assert b["price_source"] == "ml" and 9000 <= b["price"] <= 18000
+    lo, hi = b["price_range"]
+    assert lo <= b["price"] <= hi
+
+    # 판매자가 그 초안으로 글을 올리고 판매 → 예측에 실제값이 붙어 정확도가 나온다
+    r = client.post("/v1/market/listings/events", headers=SERVICE, json={
+        "event": "posted", "item_id": "real-1", "draft_request_id": b["request_id"],
+        "category": "WEAR", "title": "겨울 니트 조끼 S", "price": 15000}).json()
+    assert r["linked_predictions"] == 2
+    client.post("/v1/market/listings/events", headers=SERVICE,
+                json={"event": "sold", "item_id": "real-1", "price": 14000})
+    preds = {p["model"]: p for p in client.get("/admin/api/ml/predictions", headers=ADMIN).json()
+             if p["request_id"] == b["request_id"]}
+    assert preds["listing_price"]["actual"] == 14000
+    assert preds["listing_category"]["actual_label"] == "WEAR"
+    cm = client.get("/admin/api/ml/models/listing_category/metrics", headers=ADMIN).json()
+    assert any(m["accuracy"] == 1.0 for m in cm)
+    s = client.get("/admin/api/market/stats", headers=ADMIN).json()
+    assert s["total"] >= len(_SEED) and any(c["category"] == "WEAR" for c in s["by_category"])
+
+    # 두 번째 학습: 지금 적용 버전과 같은 검증 데이터로 비교한 점수가 같이 온다
+    t2 = client.post("/admin/api/ml/models/listing_price/train", headers=ADMIN).json()
+    assert t2["current"] == tp["version"] and t2["current_eval"] is not None
+
+
+def test_listing_ml_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(settings, "listing_ml_enabled", False)
+    b = client.post("/v1/drafts/listing", headers=SERVICE,
+                    json={"images": [PNG], "categories": CATS, "hint": "패딩 조끼"}).json()
+    assert b["category_source"] == "llm" and b["price_source"] is None
+
+
+def test_ml_predict_api_and_validation():
+    from app.ml import get_ml
+    if not get_ml().active("listing_price"):
+        _seed()
+        client.post("/admin/api/ml/models/listing_price/train?activate_if_better=true", headers=ADMIN)
+    r = client.post("/v1/ml/listing_price/predict", json={"features": {"text": "리드줄", "category": "WALK"}},
+                    headers=ANALYST)
     assert r.status_code == 200, r.text
-    p = r.json()
-    assert 0 <= p["prediction"] <= 100 and p["version"] == "v1" and p["builtin"] is True
-    assert client.post("/v1/ml/recovery_rate/predict", json={"features": feats}, headers=VIEWER).status_code == 403
-    bad = client.post("/v1/ml/recovery_rate/predict", json={"features": {**feats, "age": -1}}, headers=ANALYST)
-    assert bad.status_code == 400 and "age" in bad.json()["detail"]
+    assert r.json()["kind"] == "trained" and r.json()["prediction"] > 0
+    assert client.post("/v1/ml/listing_price/predict", json={"features": {"text": "x"}}, headers=VIEWER).status_code == 403
+    assert client.post("/v1/ml/listing_price/predict", json={"features": {}}, headers=ANALYST).status_code == 400
     assert client.post("/v1/ml/nope/predict", json={"features": {}}, headers=ANALYST).status_code == 404
 
-    # 실제값을 붙이면 버전별 MAE 가 나온다
-    assert client.post(f"/v1/ml/predictions/{p['prediction_id']}/actual", json={"actual": p["prediction"] + 10},
-                       headers=ANALYST).json()["ok"]
-    m = client.get("/admin/api/ml/models/recovery_rate/metrics", headers=ADMIN).json()
-    v1 = next(x for x in m if x["version"] == "v1")
-    assert v1["labeled"] >= 1 and v1["mae"] is not None
 
-
-def test_ml_version_registration_and_allowlist():
-    ok = client.post("/admin/api/ml/models/recovery_rate/versions", headers=ADMIN,
-                     json={"version": "v2", "kind": "http", "endpoint": "http://localhost:9/predict", "note": "신규"})
+def test_ml_http_version_allowlist_and_failure():
+    ok = client.post("/admin/api/ml/models/listing_price/versions", headers=ADMIN,
+                     json={"version": "srv1", "kind": "http", "endpoint": "http://localhost:9/predict", "note": "ML 서버"})
     assert ok.status_code == 200, ok.text
-    bad = client.post("/admin/api/ml/models/recovery_rate/versions", headers=ADMIN,
-                      json={"version": "v3", "kind": "http", "endpoint": "http://evil.example/predict"})
+    bad = client.post("/admin/api/ml/models/listing_price/versions", headers=ADMIN,
+                      json={"version": "srv2", "kind": "http", "endpoint": "http://evil.example/predict"})
     assert bad.status_code == 400 and "허용 목록" in bad.json()["detail"]
-
-    # 적용 → 서버가 없으니 실패가 기록되고 502 → 되돌리기
-    assert client.post("/admin/api/ml/models/recovery_rate/active?version=v2", headers=ADMIN).json()["previous"] == "v1"
-    feats = {k: v for k, v in APPLICANT.items() if k != "question"}
-    assert client.post("/v1/ml/recovery_rate/predict", json={"features": feats}, headers=ANALYST).status_code == 502
-    client.post("/admin/api/ml/models/recovery_rate/active?version=v1", headers=ADMIN)
-    errs = [x for x in client.get("/admin/api/ml/predictions?model=recovery_rate", headers=ADMIN).json()
-            if x["version"] == "v2"]
+    trained = client.post("/admin/api/ml/models/listing_price/versions", headers=ADMIN,
+                          json={"version": "fake", "kind": "trained"})
+    assert trained.status_code == 422  # trained 는 학습 버튼으로만
+    # 서버가 없는 버전으로 시험 → 실패가 기록되고 400
+    r = client.post("/admin/api/ml/models/listing_price/predict", headers=ADMIN,
+                    json={"features": {"text": "리드줄"}, "version": "srv1"})
+    assert r.status_code == 400
+    errs = [x for x in client.get("/admin/api/ml/predictions?model=listing_price", headers=ADMIN).json()
+            if x["version"] == "srv1"]
     assert errs and errs[0]["ok"] == 0
 
 
 def test_ml_new_model_registration():
-    body = {"name": "early_default", "description": "조기 부도 예측", "features": [
-        {"name": "score", "type": "number", "min": 0, "max": 1000}]}
+    body = {"name": "listing_sell_days", "description": "판매까지 걸리는 날", "features": [
+        {"name": "price", "type": "number", "min": 0}]}
     assert client.post("/admin/api/ml/models", json=body, headers=ADMIN).status_code == 200
     assert client.post("/admin/api/ml/models", json=body, headers=ADMIN).status_code == 400  # 중복
     names = [m["name"] for m in client.get("/admin/api/ml/models", headers=ADMIN).json()]
-    assert "early_default" in names
-
-
-# --------------------------------------------------------------------------
-# 심사 지원 워크플로우 (규칙 + 예측 + 규정 + LLM)
-# --------------------------------------------------------------------------
-
-
-def test_debt_review_workflow():
-    r = client.post("/v1/workflows/debt_review/run", json={"inputs": APPLICANT}, headers=ANALYST)
-    assert r.status_code == 200, r.text
-    b = r.json()
-    assert [s["id"] for s in b["steps"]] == ["screen", "gather", "explain"]
-    assert b["outputs"]["screen"]["decision"] == "개인채무조정 검토"
-    assert b["outputs"]["predict"]["ok"] is True
-    assert any(c["doc_id"] == "DEBT-001" for c in b["citations"])
-    assert b["answer"].rstrip().endswith("최종 판단은 심사 담당자가 합니다.")
-    d = client.get(f"/admin/api/logs/{b['request_id']}", headers=ADMIN).json()
-    assert any(h["rule_id"] == "D-030" and h["kind"] == "decision" for h in d["rule_hits"])
-    preds = client.get("/admin/api/ml/predictions?model=recovery_rate", headers=ADMIN).json()
-    assert any(p["request_id"] == b["request_id"] for p in preds)
-
-
-def test_debt_review_permission():
-    assert client.post("/v1/workflows/debt_review/run", json={"inputs": APPLICANT}, headers=VIEWER).status_code == 403
+    assert "listing_sell_days" in names
 
 
 # --------------------------------------------------------------------------
@@ -203,18 +300,18 @@ def sso(monkeypatch):
     monkeypatch.setattr(settings, "auth_mode", "both")
     monkeypatch.setattr(settings, "jwt_secret", SECRET)
     monkeypatch.setattr(settings, "jwt_issuer", "https://sso.example")
-    monkeypatch.setattr(settings, "jwt_role_map", {"AI_REVIEWER": "reviewer"})
+    monkeypatch.setattr(settings, "jwt_role_map", {"AI_ANALYST": "analyst"})
 
 
 def _token(**claims) -> str:
     base = {"sub": "E12345", "name": "홍심사", "iss": "https://sso.example", "exp": int(time.time()) + 600,
-            "role": ["EMPLOYEE", "AI_REVIEWER"]}
+            "role": ["EMPLOYEE", "AI_ANALYST"]}
     return jwt.encode({**base, **claims}, SECRET, algorithm="HS256")
 
 
 def test_jwt_login_maps_role(sso):
     me = client.get("/v1/me", headers={"Authorization": f"Bearer {_token()}"}).json()
-    assert me["id"] == "E12345" and me["role"] == "reviewer" and "debt_review" in me["workflows"]
+    assert me["id"] == "E12345" and me["role"] == "analyst" and "agent_qa" in me["workflows"]
     assert client.get("/v1/me", headers=ADMIN).status_code == 200  # both: 계정 토큰도 된다
 
 
