@@ -1,5 +1,6 @@
-# 관리자 콘솔에서 바꾼 프롬프트 버전·모델 지정·사용 이력·평가 기록이 SQLite(/app/var)에 저장된다.
-# 파드를 다시 띄워도 남도록 PVC 에 둔다 (SQLite 라 replicas 는 1, 교체는 Recreate).
+# 데이터는 MariaDB(Mac, 스키마 ai)에 저장한다 — ConfigMap AICORE_DB_URL, Secret AICORE_DB_PASSWORD.
+# 이 PVC(/app/var)에는 예전 SQLite 파일이 남아 있어, MariaDB 가 비어 있을 때 한 번 자동 이관하는 원본으로 쓴다
+# (AICORE_DB_MIGRATE_FROM). 이관 확인 뒤에도 백업으로 남겨 둔다.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -30,7 +31,7 @@ spec:
         fsGroup: 10001          # 이미지 안의 aicore 사용자(10001)가 PVC 에 쓸 수 있게
       containers:
         - name: ai-core
-          image: ghcr.io/jeonlyung/ai-core:v0.4.0
+          image: ghcr.io/jeonlyung/ai-core:v0.5.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8010

@@ -12,7 +12,7 @@
 | 하지 않는 것 | 모델 학습·서빙(→ vLLM / ai-serving), 문서 색인 제품(→ 외부 RAG 솔루션) |
 | 언어 | Python 3.14 (3.11 이상이면 동작) |
 | 웹 프레임워크 | FastAPI (ASGI) + Uvicorn |
-| 저장소(DB) | SQLite (표준 라이브러리 `sqlite3`) — 사용 이력·대화 메모리·피드백·관리자 변경 |
+| 저장소(DB) | 운영: MariaDB/MySQL (스키마 `ai`, 전용 계정) · 로컬 개발·테스트: SQLite — `AICORE_DB_URL` 로 전환 |
 | 설정 | pydantic-settings |
 | 기본 실행 모드 | `LLM_MODE=mock`, `RAG_MODE=mock` → GPU·외부 제품 없이 전체 흐름 동작 |
 | 로컬 모델 | Ollama + `gemma3:4b` |
@@ -194,7 +194,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | 출력 재검사 | JSON 추출, 제목 40자·설명 1000자, 카테고리는 받은 코드 중 하나(이름으로 와도 변환), 가격 0~1억·백 원 단위 |
 | 장애 | 모델 실패 시 기본 틀 + `degraded: true` (화면이 멈추지 않게) |
 
-### 4.10 `app/store.py` — 저장소 (151줄, SQLite)
+### 4.10 `app/store.py` — 저장소 (MariaDB/MySQL · SQLite)
 | 테이블 | 내용 |
 |---|---|
 | `audit_log` | 요청별 이력: 사용자·역할·워크플로우·질문(마스킹)·답변·근거·마스킹 종류·스텝·프롬프트 버전·모델·폴백 여부·토큰·지연 |
@@ -210,7 +210,10 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 
 암호화 키가 있으면 질문·답변·메모리·피드백 의견·ML 입력값은 암호화해 저장한다. 보관 기간(`retention_days_*`)이 지난 이력은 하루 한 번 지운다.
 
-k8s 에서는 `/app/var` 를 PVC(`ai-core-data`)에 두어 파드를 다시 띄워도 남는다.
+- `AICORE_DB_URL` 이 비면 SQLite 파일, `mysql://aicore@host:3306/ai` 면 MySQL·MariaDB. SQL 은 한 벌이고 MySQL 일 때 연결 계층이 문법 차이(`?`, `ON CONFLICT`, `INSERT OR REPLACE`)를 바꾼다. 테이블은 처음 연결할 때 자동 생성.
+- 운영(k8s): Mac 의 MariaDB(Spring 과 같은 서버) 안 **별도 스키마 `ai`** + 전용 계정 `aicore@localhost`(이 스키마만 권한). 파드는 `host.lima.internal:3306` 으로 접속.
+- `AICORE_DB_MIGRATE_FROM` 에 예전 SQLite 파일을 주면 MySQL 이 비어 있을 때 한 번 자동 이관(id 유지, 이관 기록은 변경 이력에).
+- 같은 테스트를 MariaDB 로도 돌릴 수 있다: `AICORE_TEST_DB_URL=mysql://…/ai_test pytest`.
 
 ### 4.11 `app/schemas.py` — API 모델 (91줄)
 `ChatRequest` / `ChatResponse` · `RunRequest` · `FeedbackRequest` · `ListingDraftRequest` / `ListingDraftResponse` · `Citation` · `StepTrace` · `Usage`
