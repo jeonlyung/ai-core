@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: ai-core
-          image: ghcr.io/jeonlyung/ai-core:v0.6.0
+          image: ghcr.io/jeonlyung/ai-core:v0.7.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8010
