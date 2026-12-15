@@ -9,7 +9,7 @@
             마스킹·이력       조건·병렬·에이전트    업무 API 호출
 ```
 
-**스택**: Python 3.14 · FastAPI · Uvicorn · Pydantic · httpx · SQLite · cryptography · PyJWT
+**스택**: Python 3.14 · FastAPI · Uvicorn · Pydantic · httpx · MariaDB(MySQL) · cryptography · PyJWT
 **상세 명세**: [docs/AI-CORE_SPEC.md](docs/AI-CORE_SPEC.md) (파일별 기능 · 워크플로우 · 권한)
 **RFP 대응표**: [docs/RFP_MAPPING.md](docs/RFP_MAPPING.md)
 

@@ -122,13 +122,10 @@ class Settings(BaseSettings):
     prompts_dir: Path = ROOT / "app" / "prompts"
     workflows_dir: Path = ROOT / "app" / "workflows"
     users_file: Path = ROOT / "data" / "users.yaml"
-    db_path: Path = ROOT / "var" / "aicore.sqlite"   # db_url 이 비어 있을 때 쓰는 SQLite 파일
-
-    # 운영 DB. 비우면 SQLite. 예) mysql://aicore@host.lima.internal:3306/ai (MariaDB 도 같음)
-    db_url: str = ""
-    db_password: str = ""             # 비밀값 → value.env / k8s Secret
-    # MySQL 로 바꿀 때 예전 SQLite 파일 경로를 주면, MySQL 이 비어 있을 때 한 번 자동으로 옮긴다
-    db_migrate_from: str = ""
+    # DB (MariaDB/MySQL). 운영은 k8s ConfigMap 의 AICORE_DB_URL 이 이 값을 덮어쓴다.
+    # 기본값은 이 Mac 의 MariaDB 스키마 ai (k8s 의 ai-core 와 같은 데이터). 비밀번호는 value.env / k8s Secret
+    db_url: str = "mysql://aicore@127.0.0.1:3306/ai"
+    db_password: str = ""
 
     def model_for(self, purpose: str) -> str:
         return {
@@ -138,15 +135,9 @@ class Settings(BaseSettings):
             "vision": self.model_vision,
         }.get(purpose, self.model_answer)
 
-    def ensure_dirs(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-
 @lru_cache
 def get_settings() -> Settings:
-    s = Settings()
-    s.ensure_dirs()
-    return s
+    return Settings()
 
 
 settings = get_settings()
