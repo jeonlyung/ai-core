@@ -26,6 +26,7 @@ import csv
 import io
 import json
 import time
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -74,11 +75,27 @@ async def overview(user: Admin) -> dict:
 # --------------------------------------------------------------------------
 
 
+def _when(v: str | None, *, end_of_day: bool = False) -> str | None:
+    """화면·API 에서 받은 날짜/시각 문자열을 DB 비교용 'YYYY-MM-DD HH:MM:SS'(KST)로. 형식이 틀리면 422.
+
+    날짜만 왔을 때 end_of_day 이면 '그날 끝까지 포함'하도록 다음 날 0시를 돌려준다 (비교는 '미만').
+    """
+    if not v:
+        return None
+    try:
+        d = datetime.fromisoformat(v.strip())
+    except ValueError:
+        raise HTTPException(422, f"날짜 형식이 올바르지 않습니다: {v[:30]} (예: 2026-12-14 또는 2026-12-14T09:00:00)") from None
+    if d.tzinfo is not None:
+        d = d.astimezone(store.KST).replace(tzinfo=None)
+    if end_of_day and len(v.strip()) == 10:
+        d = d + timedelta(days=1)
+    return d.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _filters(user: str | None, workflow: str | None, since: str | None, until: str | None,
              degraded: bool, q: str | None, prompt: str | None, score: int | None) -> dict[str, Any]:
-    if until and len(until) == 10:      # 날짜만 오면 그날 끝까지 포함
-        until = until + "T99"
-    return {"user": user, "workflow": workflow, "since": since, "until": until,
+    return {"user": user, "workflow": workflow, "since": _when(since), "until": _when(until, end_of_day=True),
             "degraded": degraded, "q": (q or "").strip()[:100] or None, "prompt": prompt, "score": score}
 
 
@@ -134,7 +151,7 @@ def stats(user: Admin) -> dict:
 
 @router.get("/quality")
 def quality(user: Admin, since: str | None = None) -> dict:
-    return store.quality(since)
+    return store.quality(_when(since))
 
 
 # --------------------------------------------------------------------------
