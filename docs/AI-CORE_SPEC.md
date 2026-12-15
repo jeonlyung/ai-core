@@ -12,7 +12,7 @@
 | 하지 않는 것 | 모델 학습·서빙(→ vLLM / ai-serving), 문서 색인 제품(→ 외부 RAG 솔루션) |
 | 언어 | Python 3.14 (3.11 이상이면 동작) |
 | 웹 프레임워크 | FastAPI (ASGI) + Uvicorn |
-| 저장소(DB) | 운영: MariaDB/MySQL (스키마 `ai`, 전용 계정) · 로컬 개발·테스트: SQLite — `AICORE_DB_URL` 로 전환 |
+| 저장소(DB) | MariaDB/MySQL — 스키마 `ai` 하나 (전용 계정 `aicore`). 운영(k8s)과 Mac 에서 직접 실행이 같은 데이터를 쓴다 |
 | 설정 | pydantic-settings |
 | 기본 실행 모드 | `LLM_MODE=mock`, `RAG_MODE=mock` → GPU·외부 제품 없이 전체 흐름 동작 |
 | 로컬 모델 | Ollama + `gemma3:4b` |
@@ -45,7 +45,7 @@
 | pytest | 9.2.0 | ≥ 8.0 | 테스트 |
 | pytest-asyncio | 1.5.0 | ≥ 0.23 | 비동기 테스트 (`asyncio_mode = auto`) |
 
-표준 라이브러리로 직접 구현한 것: SQLite 저장소, BM25 검색(`math`·`Counter`), 계산기 도구(`ast` 안전 평가), 개인정보 정규식, 서킷 브레이커.
+표준 라이브러리로 직접 구현한 것: BM25 검색(`math`·`Counter`), 계산기 도구(`ast` 안전 평가), 개인정보 정규식, 서킷 브레이커.
 
 ---
 
@@ -74,7 +74,7 @@ ai-core/
 │  ├─ tools.py                도구 레지스트리 (검색·HTTP·계산기·시각)
 │  ├─ prompts.py              프롬프트 버전관리
 │  ├─ drafts.py               사진 → 판매글 초안 (이미지 모델)
-│  ├─ store.py                SQLite: 이력·메모리·피드백·프롬프트 버전·변경 이력·평가 기록
+│  ├─ store.py                MariaDB: 이력·메모리·피드백·프롬프트 버전·변경 이력·평가 기록
 │  ├─ schemas.py              API 입출력 모델
 │  ├─ prompts/*.yaml          프롬프트 (answer · summarize · report · listing · chatbot)
 │  ├─ workflows/*.yaml        워크플로우 (rag_qa · summarize · agent_qa · doc_report · dangdang_chat)
@@ -90,7 +90,6 @@ ai-core/
 ├─ k8s/*.yaml                 k8s 배포 (ollama · ai-core + PVC)
 ├─ docs/                      기술 명세 · RFP 요건 대응표
 ├─ tests/                     테스트 (conftest · api · admin · platform · core · chatbot · drafts)
-├─ var/aicore.sqlite          실행 중 생성되는 DB (git 제외)
 └─ requirements.txt · pytest.ini · run.sh · README.md
 ```
 
@@ -194,7 +193,7 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 | 출력 재검사 | JSON 추출, 제목 40자·설명 1000자, 카테고리는 받은 코드 중 하나(이름으로 와도 변환), 가격 0~1억·백 원 단위 |
 | 장애 | 모델 실패 시 기본 틀 + `degraded: true` (화면이 멈추지 않게) |
 
-### 4.10 `app/store.py` — 저장소 (MariaDB/MySQL · SQLite)
+### 4.10 `app/store.py` — 저장소 (MariaDB/MySQL)
 | 테이블 | 내용 |
 |---|---|
 | `audit_log` | 요청별 이력: 사용자·역할·워크플로우·질문(마스킹)·답변·근거·마스킹 종류·스텝·프롬프트 버전·모델·폴백 여부·토큰·지연 |
@@ -210,10 +209,11 @@ AI 처리 순서를 코드가 아니라 **YAML 로** 적는다. 순서를 바꿔
 
 암호화 키가 있으면 질문·답변·메모리·피드백 의견·ML 입력값은 암호화해 저장한다. 보관 기간(`retention_days_*`)이 지난 이력은 하루 한 번 지운다.
 
-- `AICORE_DB_URL` 이 비면 SQLite 파일, `mysql://aicore@host:3306/ai` 면 MySQL·MariaDB. SQL 은 한 벌이고 MySQL 일 때 연결 계층이 문법 차이(`?`, `ON CONFLICT`, `INSERT OR REPLACE`)를 바꾼다. 테이블은 처음 연결할 때 자동 생성.
-- 운영(k8s): Mac 의 MariaDB(Spring 과 같은 서버) 안 **별도 스키마 `ai`** + 전용 계정 `aicore@localhost`(이 스키마만 권한). 파드는 `host.lima.internal:3306` 으로 접속.
-- `AICORE_DB_MIGRATE_FROM` 에 예전 SQLite 파일을 주면 MySQL 이 비어 있을 때 한 번 자동 이관(id 유지, 이관 기록은 변경 이력에).
-- 같은 테스트를 MariaDB 로도 돌릴 수 있다: `AICORE_TEST_DB_URL=mysql://…/ai_test pytest`.
+- 접속 주소 `AICORE_DB_URL=mysql://aicore@호스트:3306/스키마`, 비밀번호 `AICORE_DB_PASSWORD`(value.env / k8s Secret). 값 자리는 `?` 로 쓰고 연결 계층이 드라이버 형식으로 바꾼다. 테이블은 처음 연결할 때 자동 생성.
+- 운영(k8s): Mac 의 MariaDB(Spring 과 같은 서버) 안 **별도 스키마 `ai`** + 전용 계정 `aicore@localhost`(`ai` 만 권한, Spring 스키마는 조회 불가). 파드는 `host.lima.internal:3306` 으로 접속. 파드 안에는 저장 파일이 없다.
+- Mac 에서 직접 실행(`run.sh`)·품질 평가 스크립트의 기본 접속 대상도 `ai` 다 (`AICORE_DB_URL` 로 바꿀 수 있음).
+- 테스트는 `ai` 를 쓰지 않는다. 실행할 때마다 임시 스키마 `ai_test_<무작위>` 를 만들고 끝나면 지운다 (`aicore` 는 이 이름 패턴의 스키마만 만들고 지울 수 있다).
+- 예전에 SQLite 에서 옮겨 온 시점은 변경 이력(`ops/db/migrate`)에 남아 있다.
 
 ### 4.11 `app/schemas.py` — API 모델 (91줄)
 `ChatRequest` / `ChatResponse` · `RunRequest` · `FeedbackRequest` · `ListingDraftRequest` / `ListingDraftResponse` · `Citation` · `StepTrace` · `Usage`
