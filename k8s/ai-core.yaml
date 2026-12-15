@@ -1,17 +1,6 @@
 # 데이터는 MariaDB(Mac, 스키마 ai)에 저장한다 — ConfigMap AICORE_DB_URL, Secret AICORE_DB_PASSWORD.
-# 이 PVC(/app/var)에는 예전 SQLite 파일이 남아 있어, MariaDB 가 비어 있을 때 한 번 자동 이관하는 원본으로 쓴다
-# (AICORE_DB_MIGRATE_FROM). 이관 확인 뒤에도 백업으로 남겨 둔다.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ai-core-data
-  namespace: ai
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 1Gi
----
+# 파드 안에는 저장할 파일이 없다. 다만 관리자가 바꾼 규칙·프롬프트·모델 적용 등을 파드가 메모리에 들고 있어서
+# replicas 는 1 로 둔다 (여러 개로 늘리려면 변경을 다른 파드에 알리는 장치가 먼저 필요하다).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,11 +16,9 @@ spec:
     metadata:
       labels: { app: ai-core }
     spec:
-      securityContext:
-        fsGroup: 10001          # 이미지 안의 aicore 사용자(10001)가 PVC 에 쓸 수 있게
       containers:
         - name: ai-core
-          image: ghcr.io/jeonlyung/ai-core:v0.5.0
+          image: ghcr.io/jeonlyung/ai-core:v0.6.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8010
@@ -49,13 +36,6 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 512Mi }
-          volumeMounts:
-            - name: var
-              mountPath: /app/var
-      volumes:
-        - name: var
-          persistentVolumeClaim:
-            claimName: ai-core-data
 ---
 apiVersion: v1
 kind: Service

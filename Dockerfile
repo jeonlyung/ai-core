@@ -8,7 +8,7 @@ COPY app ./app
 COPY data ./data
 COPY scripts ./scripts
 COPY eval ./eval
-RUN useradd -m -u 10001 aicore && mkdir -p /app/var && chown -R aicore /app
+RUN useradd -m -u 10001 aicore && chown -R aicore /app
 USER aicore
 EXPOSE 8010
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010"]
