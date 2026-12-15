@@ -1,0 +1,198 @@
+-- ai-core DB 스키마 (MariaDB/MySQL). 앱이 처음 연결할 때 이 파일을 읽어 없는 테이블만 만든다 (CREATE TABLE IF NOT EXISTS).
+-- 이름 규칙은 댕댕이월드(dangdang_db)와 같다.
+--   테이블  TB_<도메인>_<대상>_<구분>   도메인 AI / 구분 M=마스터·설정 F=일반 데이터 H=이력
+--   컬럼    대문자 약어  *_ID *_NM *_CD *_YN *_CNT *_DTM *_JSON *_CNTS(내용)  / 공통 USE_YN FST_REG_DTM FST_REG_ID LST_CHG_DTM LST_CHG_ID
+--   인덱스  IDX_<테이블>_NN  PK 외 조회용 / UK_<테이블>_NN 유니크
+-- 이 파일을 고칠 때 주의: 문장은 세미콜론+줄바꿈으로 나누므로 주석 안에 세미콜론을 쓰지 않는다.
+-- 사용자 ID 는 SSO 계정 ID 가 길 수 있어 댕댕이월드(50)보다 넉넉한 VARCHAR(100) 로 둔다.
+-- 이력 테이블끼리는 외래키를 걸지 않는다 (보관 기간이 지나 한쪽만 지워져도 되고, 존재하지 않는 요청 ID 의 평가도 받기 때문).
+
+CREATE TABLE IF NOT EXISTS TB_AI_USE_H (
+  REQ_ID           VARCHAR(64)   NOT NULL COMMENT '요청 ID',
+  USR_ID           VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '요청 사용자 ID',
+  USR_ROLE_CD      VARCHAR(50)   NULL COMMENT '사용자 역할 코드(viewer/member/analyst/service/admin)',
+  SESS_ID          VARCHAR(200)  NULL COMMENT '대화 세션 ID',
+  WF_NM            VARCHAR(100)  NULL COMMENT '실행한 워크플로우 이름',
+  QSTN_CNTS        MEDIUMTEXT    NULL COMMENT '질문(개인정보는 가려서 저장, 암호화 설정 시 암호문)',
+  ANS_CNTS         MEDIUMTEXT    NULL COMMENT '답변(개인정보는 가려서 저장, 암호화 설정 시 암호문)',
+  KB_JSON          TEXT          NULL COMMENT '검색에 쓴 지식베이스 목록(JSON)',
+  CITE_JSON        MEDIUMTEXT    NULL COMMENT '근거 문서 목록(JSON)',
+  MASK_JSON        TEXT          NULL COMMENT '가려진 개인정보 종류(JSON)',
+  STEP_JSON        MEDIUMTEXT    NULL COMMENT '워크플로우 스텝별 실행 기록(JSON)',
+  PROMPT_VER_JSON  TEXT          NULL COMMENT '사용한 프롬프트 버전 목록(JSON, 예 answer/v2)',
+  MODEL_NM         VARCHAR(200)  NULL COMMENT '답변한 모델 이름',
+  DEGRADED_YN      CHAR(1)       NOT NULL DEFAULT 'N' COMMENT '모델 장애로 대체 응답을 줬는지(Y/N)',
+  PROMPT_TKN_CNT   INT           NOT NULL DEFAULT 0 COMMENT '입력 토큰 수',
+  CMPL_TKN_CNT     INT           NOT NULL DEFAULT 0 COMMENT '출력 토큰 수',
+  LLM_CALL_CNT     INT           NOT NULL DEFAULT 0 COMMENT '모델 호출 횟수',
+  LATENCY_MS       DOUBLE        NULL COMMENT '응답 시간(ms)',
+  FST_REG_DTM      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '요청 일시',
+  PRIMARY KEY (REQ_ID),
+  KEY IDX_TB_AI_USE_H_01 (FST_REG_DTM),
+  KEY IDX_TB_AI_USE_H_02 (USR_ID, FST_REG_DTM),
+  KEY IDX_TB_AI_USE_H_03 (WF_NM, FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 사용 이력';
+
+CREATE TABLE IF NOT EXISTS TB_AI_MEMORY_F (
+  MEM_ID        BIGINT        NOT NULL AUTO_INCREMENT COMMENT '메모리 ID',
+  SESS_ID       VARCHAR(200)  NOT NULL COMMENT '대화 세션 ID',
+  USR_ID        VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '사용자 ID',
+  ROLE_CD       VARCHAR(20)   NOT NULL COMMENT '발화자 코드(user/assistant)',
+  CNTS          MEDIUMTEXT    NULL COMMENT '발화 내용(개인정보는 가려서 저장, 암호화 설정 시 암호문)',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  PRIMARY KEY (MEM_ID),
+  KEY IDX_TB_AI_MEMORY_F_01 (SESS_ID, MEM_ID),
+  KEY IDX_TB_AI_MEMORY_F_02 (FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 대화 메모리';
+
+CREATE TABLE IF NOT EXISTS TB_AI_FEEDBACK_F (
+  FDBK_ID       BIGINT        NOT NULL AUTO_INCREMENT COMMENT '평가 ID',
+  REQ_ID        VARCHAR(64)   NOT NULL COMMENT '평가한 요청 ID(TB_AI_USE_H.REQ_ID)',
+  USR_ID        VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '평가한 사용자 ID',
+  SCORE_VAL     INT           NOT NULL COMMENT '평가 점수(1=좋음, 0=보통, -1=나쁨)',
+  CNTS          TEXT          NULL COMMENT '평가 의견(암호화 설정 시 암호문)',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  PRIMARY KEY (FDBK_ID),
+  KEY IDX_TB_AI_FEEDBACK_F_01 (REQ_ID),
+  KEY IDX_TB_AI_FEEDBACK_F_02 (FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 응답 평가';
+
+CREATE TABLE IF NOT EXISTS TB_AI_PROMPT_VER_M (
+  PROMPT_NM     VARCHAR(100)  NOT NULL COMMENT '프롬프트 이름(예 answer)',
+  PROMPT_VER    VARCHAR(30)   NOT NULL COMMENT '프롬프트 버전(v1, v2 ...)',
+  SYS_CNTS      MEDIUMTEXT    NULL COMMENT '시스템 프롬프트 본문',
+  USR_CNTS      MEDIUMTEXT    NULL COMMENT '사용자 프롬프트 본문({{변수}} 포함)',
+  RMK           TEXT          NULL COMMENT '무엇을 바꿨는지 메모',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '작성한 관리자 ID',
+  PRIMARY KEY (PROMPT_NM, PROMPT_VER)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 프롬프트 버전(관리자가 화면에서 만든 것)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_SETTING_M (
+  SET_KEY       VARCHAR(191)  NOT NULL COMMENT '설정 키(prompt.active.이름, model.용도, ml.active.모델)',
+  SET_VAL       TEXT          NULL COMMENT '설정 값',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최초 등록자 ID',
+  LST_CHG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '최종 변경 일시',
+  LST_CHG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최종 변경자 ID',
+  PRIMARY KEY (SET_KEY)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 운영 설정(관리자가 바꾼 적용 버전 등)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_CHG_H (
+  CHG_ID        BIGINT        NOT NULL AUTO_INCREMENT COMMENT '변경 이력 ID',
+  KIND_CD       VARCHAR(50)   NOT NULL COMMENT '변경 종류 코드(prompt/model/rule/ml/eval/finetune/audit/ops)',
+  TARGET_NM     VARCHAR(255)  NULL COMMENT '변경 대상 이름',
+  ACT_CD        VARCHAR(50)   NOT NULL COMMENT '변경 동작 코드(create/activate/update/delete 등)',
+  DETAIL_CNTS   MEDIUMTEXT    NULL COMMENT '변경 상세(JSON)',
+  USR_ID        VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '변경한 사용자 ID',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '변경 일시',
+  PRIMARY KEY (CHG_ID),
+  KEY IDX_TB_AI_CHG_H_01 (KIND_CD, TARGET_NM, CHG_ID),
+  KEY IDX_TB_AI_CHG_H_02 (FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 관리자 변경 이력';
+
+CREATE TABLE IF NOT EXISTS TB_AI_EVAL_H (
+  EVAL_ID       BIGINT        NOT NULL AUTO_INCREMENT COMMENT '평가 실행 ID',
+  EVAL_SET_NM   VARCHAR(100)  NOT NULL COMMENT '질문셋 이름(eval/*.yaml)',
+  OVRD_JSON     TEXT          NULL COMMENT '이번 실행에만 바꾼 프롬프트 버전(JSON)',
+  LLM_MODE_CD   VARCHAR(20)   NULL COMMENT '모델 연결 방식(mock/openai)',
+  CASE_CNT      INT           NOT NULL DEFAULT 0 COMMENT '문항 수',
+  PASS_CNT      INT           NOT NULL DEFAULT 0 COMMENT '통과한 문항 수',
+  CHK_CNT       INT           NOT NULL DEFAULT 0 COMMENT '검사 항목 수',
+  CHK_OK_CNT    INT           NOT NULL DEFAULT 0 COMMENT '통과한 검사 항목 수',
+  AVG_MS        DOUBLE        NULL COMMENT '평균 응답 시간(ms)',
+  RESULT_JSON   LONGTEXT      NULL COMMENT '문항별 결과(JSON)',
+  USR_ID        VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '실행한 사용자 ID',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '실행 일시',
+  PRIMARY KEY (EVAL_ID),
+  KEY IDX_TB_AI_EVAL_H_01 (EVAL_SET_NM, EVAL_ID)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 품질 평가 실행 이력';
+
+CREATE TABLE IF NOT EXISTS TB_AI_RULE_M (
+  RULE_ID       VARCHAR(64)   NOT NULL COMMENT '규칙 ID',
+  BODY_JSON     MEDIUMTEXT    NULL COMMENT '규칙 내용(JSON)',
+  RULE_VER      INT           NOT NULL DEFAULT 1 COMMENT '규칙 버전(저장할 때마다 1씩 증가)',
+  USE_YN        CHAR(1)       NOT NULL DEFAULT 'Y' COMMENT '사용 여부(Y/N). N=배포 기본 규칙을 숨김',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최초 등록자 ID',
+  LST_CHG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '최종 변경 일시',
+  LST_CHG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최종 변경자 ID',
+  PRIMARY KEY (RULE_ID)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 업무 규칙(관리자가 만들거나 고친 것)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_RULE_HIT_H (
+  HIT_ID         BIGINT        NOT NULL AUTO_INCREMENT COMMENT '적중 ID',
+  REQ_ID         VARCHAR(64)   NULL COMMENT '요청 ID(TB_AI_USE_H.REQ_ID)',
+  USR_ID         VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '요청 사용자 ID',
+  WF_NM          VARCHAR(100)  NULL COMMENT '워크플로우 이름',
+  RULE_ID        VARCHAR(64)   NOT NULL COMMENT '걸린 규칙 ID',
+  RULE_KIND_CD   VARCHAR(20)   NULL COMMENT '규칙 종류 코드(guard/decision)',
+  STAGE_CD       VARCHAR(100)  NULL COMMENT '적용 단계(input/output 또는 판단 규칙 묶음 이름)',
+  ACT_CD         VARCHAR(20)   NULL COMMENT '조치 코드(block/warn/mask/append/match)',
+  FST_REG_DTM    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '적중 일시',
+  PRIMARY KEY (HIT_ID),
+  KEY IDX_TB_AI_RULE_HIT_H_01 (FST_REG_DTM),
+  KEY IDX_TB_AI_RULE_HIT_H_02 (REQ_ID),
+  KEY IDX_TB_AI_RULE_HIT_H_03 (RULE_ID, FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 규칙 적중 이력';
+
+CREATE TABLE IF NOT EXISTS TB_AI_ML_MODEL_M (
+  MODEL_NM      VARCHAR(64)   NOT NULL COMMENT 'ML 모델 이름',
+  BODY_JSON     MEDIUMTEXT    NULL COMMENT '모델 정의(입력 항목·출력, JSON)',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최초 등록자 ID',
+  LST_CHG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '최종 변경 일시',
+  LST_CHG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최종 변경자 ID',
+  PRIMARY KEY (MODEL_NM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI ML 모델(관리자가 등록한 것)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_ML_VER_M (
+  MODEL_NM      VARCHAR(64)   NOT NULL COMMENT 'ML 모델 이름',
+  MODEL_VER     VARCHAR(30)   NOT NULL COMMENT '모델 버전(학습한 것은 t1, t2 ...)',
+  BODY_JSON     LONGTEXT      NULL COMMENT '버전 내용(방식·학습 결과물·검증 점수, JSON)',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID    VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '학습·등록한 사용자 ID',
+  PRIMARY KEY (MODEL_NM, MODEL_VER)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI ML 모델 버전(학습 결과물 포함)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_ML_PRED_H (
+  PRED_ID       BIGINT        NOT NULL AUTO_INCREMENT COMMENT '예측 ID',
+  MODEL_NM      VARCHAR(64)   NOT NULL COMMENT 'ML 모델 이름',
+  MODEL_VER     VARCHAR(30)   NOT NULL COMMENT '예측에 쓴 모델 버전',
+  REQ_ID        VARCHAR(64)   NULL COMMENT '요청 ID(AI 초안이면 초안 ID)',
+  USR_ID        VARCHAR(100)  NOT NULL DEFAULT '' COMMENT '호출한 사용자 ID',
+  FEAT_JSON     MEDIUMTEXT    NULL COMMENT '입력값(JSON, 암호화 설정 시 암호문)',
+  OUT_JSON      MEDIUMTEXT    NULL COMMENT '모델 응답 원본(JSON)',
+  PRED_VAL      DOUBLE        NULL COMMENT '예측 값(숫자 예측 또는 분류의 확신도)',
+  PRED_LABEL    VARCHAR(100)  NULL COMMENT '예측 라벨(분류 모델)',
+  SUCC_YN       CHAR(1)       NOT NULL DEFAULT 'Y' COMMENT '호출 성공 여부(Y/N)',
+  ERR_MSG       TEXT          NULL COMMENT '실패 사유',
+  ELAPSED_MS    DOUBLE        NULL COMMENT '소요 시간(ms)',
+  ACT_VAL       DOUBLE        NULL COMMENT '나중에 확정된 실제 값',
+  ACT_LABEL     VARCHAR(100)  NULL COMMENT '나중에 확정된 실제 라벨',
+  ACT_DTM       DATETIME      NULL COMMENT '실제 값이 들어온 일시',
+  FST_REG_DTM   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '예측 일시',
+  PRIMARY KEY (PRED_ID),
+  KEY IDX_TB_AI_ML_PRED_H_01 (MODEL_NM, PRED_ID),
+  KEY IDX_TB_AI_ML_PRED_H_02 (REQ_ID, MODEL_NM),
+  KEY IDX_TB_AI_ML_PRED_H_03 (FST_REG_DTM)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI ML 예측 이력(실제 값 포함)';
+
+CREATE TABLE IF NOT EXISTS TB_AI_MKT_SAMPLE_F (
+  ITEM_ID        VARCHAR(64)   NOT NULL COMMENT '중고장터 글 ID(TB_MKT_ITEM_M.ITEM_ID)',
+  DRAFT_REQ_ID   VARCHAR(64)   NULL COMMENT 'AI 초안으로 쓴 글이면 그 초안 요청 ID',
+  CTGY_CD        VARCHAR(20)   NULL COMMENT '판매자가 최종으로 고른 카테고리 코드',
+  TITLE          VARCHAR(255)  NULL COMMENT '제목(개인정보는 가려서 저장)',
+  PRICE          INT           NULL COMMENT '판매자가 올린 가격(원). 0=나눔',
+  SOLD_YN        CHAR(1)       NOT NULL DEFAULT 'N' COMMENT '거래 완료 여부(Y/N)',
+  SOLD_PRICE     INT           NULL COMMENT '거래 완료 가격(원)',
+  SRC_CD         VARCHAR(20)   NULL COMMENT '들어온 경로 코드(event/import)',
+  USE_YN         CHAR(1)       NOT NULL DEFAULT 'Y' COMMENT '사용 여부(Y/N). N=삭제된 글이라 학습에서 제외',
+  FST_REG_DTM    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '최초 등록 일시',
+  FST_REG_ID     VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최초 등록자 ID',
+  LST_CHG_DTM    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '최종 변경 일시',
+  LST_CHG_ID     VARCHAR(100)  NOT NULL DEFAULT 'SYSTEM' COMMENT '최종 변경자 ID',
+  PRIMARY KEY (ITEM_ID),
+  KEY IDX_TB_AI_MKT_SAMPLE_F_01 (DRAFT_REQ_ID),
+  KEY IDX_TB_AI_MKT_SAMPLE_F_02 (USE_YN, CTGY_CD)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 중고장터 ML 학습 데이터(실제 등록·판매 결과)';

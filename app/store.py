@@ -1,21 +1,28 @@
 """저장소: AI 사용 이력 · 대화 메모리 · 피드백 · 관리자 변경 · 규칙/ML 기록 · 학습 데이터.
 
 DB 는 MariaDB/MySQL 이다 (AICORE_DB_URL = mysql://사용자@호스트:포트/스키마, 비밀번호는 AICORE_DB_PASSWORD).
-테이블은 처음 연결할 때 자동으로 만든다 (CREATE TABLE IF NOT EXISTS).
+테이블·컬럼 이름은 댕댕이월드 표준(TB_AI_*, 대문자 약어)을 따른다. 정의는 app/db/TB_AI_SCHEMA.sql 한 곳에만 있고,
+처음 연결할 때 없는 테이블만 만든다 (CREATE TABLE IF NOT EXISTS).
+
+파이썬 쪽에서 쓰는 이름(user_id, ts, request_id ...)은 그대로 두었다. DB 컬럼과의 짝은 아래 _COLS 한 표에만 있고,
+SELECT 는 이 표로 만든 별칭(AS user_id ...)으로 읽기 때문에 API 응답·콘솔 화면은 DB 이름이 바뀌어도 영향이 없다.
 SQL 의 값 자리는 `?` 로 쓰고, 연결 계층(_MySQL)이 드라이버 형식(%s)으로 바꿔 넘긴다.
 
 · question/answer 에는 마스킹된 값이 들어간다 - 원문 개인정보는 저장하지 않는다.
 · AICORE_DATA_KEY 가 있으면 사람이 쓴 글(질문·답변·메모리·의견·ML 입력값)은 암호화해 저장한다 (crypto.py).
 · 보관 기간이 지난 이력은 purge() 가 지운다 (기동 시 + 하루 한 번).
+· 시각은 한국 시간(KST)으로 DATETIME 에 넣고 읽는다 (DB 서버 시간대도 KST).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -26,72 +33,70 @@ log = logging.getLogger("aicore.store")
 _lock = threading.Lock()
 _conn: Any = None
 
+SCHEMA_FILE = Path(__file__).resolve().parent / "db" / "TB_AI_SCHEMA.sql"
+KST = timezone(timedelta(hours=9))
 
-_T = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-_TS = "VARCHAR(40)"     # ISO 시각 문자열 (문자열 비교로 기간 검색)
-_UID = "VARCHAR(255)"
-SCHEMA_MYSQL = [
-    f"""CREATE TABLE IF NOT EXISTS audit_log (
-      request_id VARCHAR(64) NOT NULL PRIMARY KEY, ts {_TS}, user_id {_UID}, user_role VARCHAR(50),
-      session_id VARCHAR(255), workflow VARCHAR(100), question MEDIUMTEXT, answer MEDIUMTEXT,
-      kbs TEXT, citations MEDIUMTEXT, masked TEXT, steps MEDIUMTEXT,
-      prompt_versions TEXT, model VARCHAR(200), degraded TINYINT,
-      prompt_tokens INT DEFAULT 0, completion_tokens INT DEFAULT 0, llm_calls INT DEFAULT 0, latency_ms DOUBLE,
-      KEY idx_audit_ts (ts), KEY idx_audit_user_ts (user_id, ts)
-    ) {_T} COMMENT='AI 사용 이력'""",
-    f"""CREATE TABLE IF NOT EXISTS memory (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, session_id VARCHAR(255), user_id {_UID},
-      ts {_TS}, role VARCHAR(20), content MEDIUMTEXT, KEY idx_memory_session (session_id, id)
-    ) {_T} COMMENT='대화 메모리'""",
-    f"""CREATE TABLE IF NOT EXISTS feedback (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, request_id VARCHAR(64), ts {_TS},
-      user_id {_UID}, score INT, comment TEXT, KEY idx_feedback_req (request_id)
-    ) {_T} COMMENT='응답 평가'""",
-    f"""CREATE TABLE IF NOT EXISTS prompt_version (
-      name VARCHAR(100) NOT NULL, version VARCHAR(30) NOT NULL, `system` MEDIUMTEXT, `user` MEDIUMTEXT, note TEXT,
-      created_by {_UID}, created_at {_TS}, PRIMARY KEY (name, version)
-    ) {_T} COMMENT='관리자가 만든 프롬프트 버전'""",
-    f"""CREATE TABLE IF NOT EXISTS setting_override (
-      `key` VARCHAR(191) NOT NULL PRIMARY KEY, value TEXT, changed_by {_UID}, changed_at {_TS}
-    ) {_T} COMMENT='운영 중 바꾼 설정 (적용 버전 등)'""",
-    f"""CREATE TABLE IF NOT EXISTS change_log (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID},
-      kind VARCHAR(50), target VARCHAR(255), action VARCHAR(50), detail MEDIUMTEXT,
-      KEY idx_change_kind (kind, target)
-    ) {_T} COMMENT='관리자 변경 이력'""",
-    f"""CREATE TABLE IF NOT EXISTS eval_run (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID}, eval_set VARCHAR(100),
-      overrides TEXT, llm_mode VARCHAR(20), cases INT, passed INT, checks INT, checks_ok INT,
-      avg_ms DOUBLE, results LONGTEXT
-    ) {_T} COMMENT='품질 평가 실행 기록'""",
-    f"""CREATE TABLE IF NOT EXISTS rule_def (
-      id VARCHAR(64) NOT NULL PRIMARY KEY, body MEDIUMTEXT, deleted TINYINT DEFAULT 0,
-      version INT DEFAULT 1, changed_by {_UID}, changed_at {_TS}
-    ) {_T} COMMENT='관리자가 고친 업무 규칙'""",
-    f"""CREATE TABLE IF NOT EXISTS rule_hit (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, request_id VARCHAR(64), user_id {_UID},
-      workflow VARCHAR(100), rule_id VARCHAR(64), kind VARCHAR(20), stage VARCHAR(100), action VARCHAR(20),
-      KEY idx_rule_hit_ts (ts), KEY idx_rule_hit_req (request_id)
-    ) {_T} COMMENT='규칙 적중 기록'""",
-    f"""CREATE TABLE IF NOT EXISTS ml_model (
-      name VARCHAR(64) NOT NULL PRIMARY KEY, body MEDIUMTEXT, created_by {_UID}, created_at {_TS}
-    ) {_T} COMMENT='관리자가 등록한 ML 모델'""",
-    f"""CREATE TABLE IF NOT EXISTS ml_version (
-      name VARCHAR(64) NOT NULL, version VARCHAR(30) NOT NULL, body LONGTEXT, created_by {_UID}, created_at {_TS},
-      PRIMARY KEY (name, version)
-    ) {_T} COMMENT='ML 모델 버전 (학습 결과물 포함)'""",
-    f"""CREATE TABLE IF NOT EXISTS ml_prediction (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID}, request_id VARCHAR(64),
-      model VARCHAR(64), version VARCHAR(30), features MEDIUMTEXT, output MEDIUMTEXT, prediction DOUBLE,
-      label VARCHAR(100), ok TINYINT, error TEXT, ms DOUBLE, actual DOUBLE, actual_at {_TS}, actual_label VARCHAR(100),
-      KEY idx_ml_pred (model, id), KEY idx_ml_pred_req (request_id, model)
-    ) {_T} COMMENT='예측 호출 이력 + 실제값'""",
-    f"""CREATE TABLE IF NOT EXISTS listing_sample (
-      item_id VARCHAR(64) NOT NULL PRIMARY KEY, request_id VARCHAR(64), category VARCHAR(20), title VARCHAR(255),
-      price INT, sold TINYINT DEFAULT 0, sold_price INT, deleted TINYINT DEFAULT 0,
-      source VARCHAR(20), created_at {_TS}, updated_at {_TS}, KEY idx_listing_req (request_id)
-    ) {_T} COMMENT='중고장터 실제 결과 (ML 학습 데이터)'""",
-]
+# 테이블
+T_USE, T_MEM, T_FDBK = "TB_AI_USE_H", "TB_AI_MEMORY_F", "TB_AI_FEEDBACK_F"
+T_PVER, T_SET, T_CHG, T_EVAL = "TB_AI_PROMPT_VER_M", "TB_AI_SETTING_M", "TB_AI_CHG_H", "TB_AI_EVAL_H"
+T_RULE, T_HIT = "TB_AI_RULE_M", "TB_AI_RULE_HIT_H"
+T_MLM, T_MLV, T_PRED = "TB_AI_ML_MODEL_M", "TB_AI_ML_VER_M", "TB_AI_ML_PRED_H"
+T_SAMP = "TB_AI_MKT_SAMPLE_F"
+
+# 파이썬 이름 → DB 표현식. {p} 는 테이블 별칭 접두사("a." 또는 빈 값).
+# 'Y'/'N' 컬럼은 파이썬에서 쓰던 0/1 로 읽는다 (예: DEGRADED_YN → degraded).
+_COLS: dict[str, dict[str, str]] = {
+    T_USE: {
+        "request_id": "{p}REQ_ID", "ts": "{p}FST_REG_DTM", "user_id": "{p}USR_ID", "user_role": "{p}USR_ROLE_CD",
+        "session_id": "{p}SESS_ID", "workflow": "{p}WF_NM", "question": "{p}QSTN_CNTS", "answer": "{p}ANS_CNTS",
+        "kbs": "{p}KB_JSON", "citations": "{p}CITE_JSON", "masked": "{p}MASK_JSON", "steps": "{p}STEP_JSON",
+        "prompt_versions": "{p}PROMPT_VER_JSON", "model": "{p}MODEL_NM", "degraded": "({p}DEGRADED_YN = 'Y')",
+        "prompt_tokens": "{p}PROMPT_TKN_CNT", "completion_tokens": "{p}CMPL_TKN_CNT",
+        "llm_calls": "{p}LLM_CALL_CNT", "latency_ms": "{p}LATENCY_MS",
+    },
+    T_MEM: {"id": "{p}MEM_ID", "session_id": "{p}SESS_ID", "user_id": "{p}USR_ID", "ts": "{p}FST_REG_DTM",
+            "role": "{p}ROLE_CD", "content": "{p}CNTS"},
+    T_FDBK: {"id": "{p}FDBK_ID", "request_id": "{p}REQ_ID", "ts": "{p}FST_REG_DTM", "user_id": "{p}USR_ID",
+             "score": "{p}SCORE_VAL", "comment": "{p}CNTS"},
+    T_PVER: {"name": "{p}PROMPT_NM", "version": "{p}PROMPT_VER", "system": "{p}SYS_CNTS", "user": "{p}USR_CNTS",
+             "note": "{p}RMK", "created_by": "{p}FST_REG_ID", "created_at": "{p}FST_REG_DTM"},
+    T_SET: {"key": "{p}SET_KEY", "value": "{p}SET_VAL", "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
+    T_CHG: {"id": "{p}CHG_ID", "ts": "{p}FST_REG_DTM", "user_id": "{p}USR_ID", "kind": "{p}KIND_CD",
+            "target": "{p}TARGET_NM", "action": "{p}ACT_CD", "detail": "{p}DETAIL_CNTS"},
+    T_EVAL: {"id": "{p}EVAL_ID", "ts": "{p}FST_REG_DTM", "user_id": "{p}USR_ID", "eval_set": "{p}EVAL_SET_NM",
+             "overrides": "{p}OVRD_JSON", "llm_mode": "{p}LLM_MODE_CD", "cases": "{p}CASE_CNT", "passed": "{p}PASS_CNT",
+             "checks": "{p}CHK_CNT", "checks_ok": "{p}CHK_OK_CNT", "avg_ms": "{p}AVG_MS", "results": "{p}RESULT_JSON"},
+    T_RULE: {"id": "{p}RULE_ID", "body": "{p}BODY_JSON", "deleted": "({p}USE_YN = 'N')", "version": "{p}RULE_VER",
+             "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
+    T_HIT: {"id": "{p}HIT_ID", "ts": "{p}FST_REG_DTM", "request_id": "{p}REQ_ID", "user_id": "{p}USR_ID",
+            "workflow": "{p}WF_NM", "rule_id": "{p}RULE_ID", "kind": "{p}RULE_KIND_CD", "stage": "{p}STAGE_CD",
+            "action": "{p}ACT_CD"},
+    T_MLM: {"name": "{p}MODEL_NM", "body": "{p}BODY_JSON", "created_by": "{p}FST_REG_ID", "created_at": "{p}FST_REG_DTM"},
+    T_MLV: {"name": "{p}MODEL_NM", "version": "{p}MODEL_VER", "body": "{p}BODY_JSON",
+            "created_by": "{p}FST_REG_ID", "created_at": "{p}FST_REG_DTM"},
+    T_PRED: {"id": "{p}PRED_ID", "ts": "{p}FST_REG_DTM", "user_id": "{p}USR_ID", "request_id": "{p}REQ_ID",
+             "model": "{p}MODEL_NM", "version": "{p}MODEL_VER", "features": "{p}FEAT_JSON", "output": "{p}OUT_JSON",
+             "prediction": "{p}PRED_VAL", "label": "{p}PRED_LABEL", "ok": "({p}SUCC_YN = 'Y')", "error": "{p}ERR_MSG",
+             "ms": "{p}ELAPSED_MS", "actual": "{p}ACT_VAL", "actual_at": "{p}ACT_DTM", "actual_label": "{p}ACT_LABEL"},
+    T_SAMP: {"item_id": "{p}ITEM_ID", "request_id": "{p}DRAFT_REQ_ID", "category": "{p}CTGY_CD", "title": "{p}TITLE",
+             "price": "{p}PRICE", "sold": "({p}SOLD_YN = 'Y')", "sold_price": "{p}SOLD_PRICE",
+             "deleted": "({p}USE_YN = 'N')", "source": "{p}SRC_CD", "created_at": "{p}FST_REG_DTM",
+             "updated_at": "{p}LST_CHG_DTM"},
+}
+
+
+def _sel(table: str, p: str = "", skip: tuple[str, ...] = ()) -> str:
+    """SELECT 절: DB 컬럼을 파이썬 이름 별칭으로. p 는 테이블 별칭 접두사(예 'a.')."""
+    return ", ".join(f"{expr.format(p=p)} AS `{key}`" for key, expr in _COLS[table].items() if key not in skip)
+
+
+def _yn(v: bool | None) -> str | None:
+    return None if v is None else ("Y" if v else "N")
+
+
+def _use_yn(deleted: bool | None) -> str | None:
+    """삭제됨(True) → 사용 안 함('N')"""
+    return None if deleted is None else ("N" if deleted else "Y")
 
 
 # --------------------------------------------------------------------------
@@ -102,6 +107,8 @@ SCHEMA_MYSQL = [
 def _plain(v: Any) -> Any:
     if isinstance(v, Decimal):  # SUM/AVG 결과 → 파이썬 숫자
         return int(v) if v == v.to_integral_value() else float(v)
+    if isinstance(v, datetime):  # DATETIME → 'YYYY-MM-DDTHH:MM:SS' (API 응답에 그대로 나간다)
+        return v.isoformat(timespec="seconds")
     return v
 
 
@@ -162,6 +169,17 @@ class _MySQL:
     def commit(self) -> None:  # autocommit
         pass
 
+    def close(self) -> None:
+        try:
+            self._c.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _schema_statements() -> list[str]:
+    text = "\n".join(l for l in SCHEMA_FILE.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("--"))
+    return [s.strip() for s in re.split(r";\s*(?:\n|$)", text) if s.strip()]
+
 
 def conn() -> _MySQL:
     global _conn
@@ -169,8 +187,15 @@ def conn() -> _MySQL:
         if not settings.db_url:
             raise RuntimeError("AICORE_DB_URL 이 비어 있습니다 (예: mysql://aicore@127.0.0.1:3306/ai)")
         c = _MySQL(settings.db_url.replace("mariadb://", "mysql://", 1), settings.db_password)
-        for ddl in SCHEMA_MYSQL:
-            c.execute(ddl)
+        try:
+            for ddl in _schema_statements():
+                c.execute(ddl)
+            # 예전(표준 이름 도입 전) 테이블이 있으면 옮긴다. 실패하면 여기서 예외가 나고 _conn 은 비어 있어서,
+            # 옮기기 전에는 새 테이블에 아무것도 쓰지 않고 다음 호출 때 다시 시도한다.
+            _migrate_legacy(c)
+        except Exception:
+            c.close()
+            raise
         _conn = c
     return _conn
 
@@ -184,12 +209,12 @@ def ping() -> dict[str, Any]:
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def ago(**delta: float) -> str:
-    """지금부터 delta 만큼 전 시각 (now() 와 같은 형식이라 문자열 비교가 된다)."""
-    return (datetime.now(timezone.utc).astimezone() - timedelta(**delta)).isoformat(timespec="seconds")
+    """지금부터 delta 만큼 전 시각 (now() 와 같은 형식)."""
+    return (datetime.now(KST) - timedelta(**delta)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def query(sql: str, params: tuple = ()) -> list[dict[str, Any]]:
@@ -208,47 +233,166 @@ def _j(v: Any) -> str:
 
 
 # --------------------------------------------------------------------------
+# 예전 테이블(audit_log 등) → 표준 이름 테이블 이관
+# --------------------------------------------------------------------------
+
+
+def _kst(v: Any) -> str:
+    """예전 ISO 문자열('2026-12-15T04:24:36+00:00')을 KST 'YYYY-MM-DD HH:MM:SS' 로."""
+    if isinstance(v, datetime):
+        d = v
+    else:
+        try:
+            d = datetime.fromisoformat(str(v))
+        except ValueError:
+            return now()
+    d = d.replace(tzinfo=KST) if d.tzinfo is None else d.astimezone(KST)
+    return d.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _from_int_yn(v: Any) -> str:
+    return "Y" if v else "N"
+
+
+def _from_deleted(v: Any) -> str:
+    return "N" if v else "Y"
+
+
+# (옛 테이블) → (새 테이블, [(새 컬럼, 옛 컬럼, 변환 함수)])
+_LEGACY: dict[str, tuple[str, list[tuple[str, str, Any]]]] = {
+    "audit_log": (T_USE, [
+        ("REQ_ID", "request_id", None), ("FST_REG_DTM", "ts", _kst), ("USR_ID", "user_id", None),
+        ("USR_ROLE_CD", "user_role", None), ("SESS_ID", "session_id", None), ("WF_NM", "workflow", None),
+        ("QSTN_CNTS", "question", None), ("ANS_CNTS", "answer", None), ("KB_JSON", "kbs", None),
+        ("CITE_JSON", "citations", None), ("MASK_JSON", "masked", None), ("STEP_JSON", "steps", None),
+        ("PROMPT_VER_JSON", "prompt_versions", None), ("MODEL_NM", "model", None),
+        ("DEGRADED_YN", "degraded", _from_int_yn), ("PROMPT_TKN_CNT", "prompt_tokens", None),
+        ("CMPL_TKN_CNT", "completion_tokens", None), ("LLM_CALL_CNT", "llm_calls", None),
+        ("LATENCY_MS", "latency_ms", None)]),
+    "memory": (T_MEM, [
+        ("MEM_ID", "id", None), ("SESS_ID", "session_id", None), ("USR_ID", "user_id", None),
+        ("FST_REG_DTM", "ts", _kst), ("ROLE_CD", "role", None), ("CNTS", "content", None)]),
+    "feedback": (T_FDBK, [
+        ("FDBK_ID", "id", None), ("REQ_ID", "request_id", None), ("FST_REG_DTM", "ts", _kst),
+        ("USR_ID", "user_id", None), ("SCORE_VAL", "score", None), ("CNTS", "comment", None)]),
+    "prompt_version": (T_PVER, [
+        ("PROMPT_NM", "name", None), ("PROMPT_VER", "version", None), ("SYS_CNTS", "system", None),
+        ("USR_CNTS", "user", None), ("RMK", "note", None), ("FST_REG_ID", "created_by", None),
+        ("FST_REG_DTM", "created_at", _kst)]),
+    "setting_override": (T_SET, [
+        ("SET_KEY", "key", None), ("SET_VAL", "value", None), ("FST_REG_ID", "changed_by", None),
+        ("FST_REG_DTM", "changed_at", _kst), ("LST_CHG_ID", "changed_by", None), ("LST_CHG_DTM", "changed_at", _kst)]),
+    "change_log": (T_CHG, [
+        ("CHG_ID", "id", None), ("FST_REG_DTM", "ts", _kst), ("USR_ID", "user_id", None), ("KIND_CD", "kind", None),
+        ("TARGET_NM", "target", None), ("ACT_CD", "action", None), ("DETAIL_CNTS", "detail", None)]),
+    "eval_run": (T_EVAL, [
+        ("EVAL_ID", "id", None), ("FST_REG_DTM", "ts", _kst), ("USR_ID", "user_id", None),
+        ("EVAL_SET_NM", "eval_set", None), ("OVRD_JSON", "overrides", None), ("LLM_MODE_CD", "llm_mode", None),
+        ("CASE_CNT", "cases", None), ("PASS_CNT", "passed", None), ("CHK_CNT", "checks", None),
+        ("CHK_OK_CNT", "checks_ok", None), ("AVG_MS", "avg_ms", None), ("RESULT_JSON", "results", None)]),
+    "rule_def": (T_RULE, [
+        ("RULE_ID", "id", None), ("BODY_JSON", "body", None), ("USE_YN", "deleted", _from_deleted),
+        ("RULE_VER", "version", None), ("FST_REG_ID", "changed_by", None), ("FST_REG_DTM", "changed_at", _kst),
+        ("LST_CHG_ID", "changed_by", None), ("LST_CHG_DTM", "changed_at", _kst)]),
+    "rule_hit": (T_HIT, [
+        ("HIT_ID", "id", None), ("FST_REG_DTM", "ts", _kst), ("REQ_ID", "request_id", None),
+        ("USR_ID", "user_id", None), ("WF_NM", "workflow", None), ("RULE_ID", "rule_id", None),
+        ("RULE_KIND_CD", "kind", None), ("STAGE_CD", "stage", None), ("ACT_CD", "action", None)]),
+    "ml_model": (T_MLM, [
+        ("MODEL_NM", "name", None), ("BODY_JSON", "body", None), ("FST_REG_ID", "created_by", None),
+        ("FST_REG_DTM", "created_at", _kst), ("LST_CHG_ID", "created_by", None), ("LST_CHG_DTM", "created_at", _kst)]),
+    "ml_version": (T_MLV, [
+        ("MODEL_NM", "name", None), ("MODEL_VER", "version", None), ("BODY_JSON", "body", None),
+        ("FST_REG_ID", "created_by", None), ("FST_REG_DTM", "created_at", _kst)]),
+    "ml_prediction": (T_PRED, [
+        ("PRED_ID", "id", None), ("FST_REG_DTM", "ts", _kst), ("USR_ID", "user_id", None),
+        ("REQ_ID", "request_id", None), ("MODEL_NM", "model", None), ("MODEL_VER", "version", None),
+        ("FEAT_JSON", "features", None), ("OUT_JSON", "output", None), ("PRED_VAL", "prediction", None),
+        ("PRED_LABEL", "label", None), ("SUCC_YN", "ok", _from_int_yn), ("ERR_MSG", "error", None),
+        ("ELAPSED_MS", "ms", None), ("ACT_VAL", "actual", None),
+        ("ACT_DTM", "actual_at", lambda v: _kst(v) if v else None), ("ACT_LABEL", "actual_label", None)]),
+    "listing_sample": (T_SAMP, [
+        ("ITEM_ID", "item_id", None), ("DRAFT_REQ_ID", "request_id", None), ("CTGY_CD", "category", None),
+        ("TITLE", "title", None), ("PRICE", "price", None), ("SOLD_YN", "sold", _from_int_yn),
+        ("SOLD_PRICE", "sold_price", None), ("USE_YN", "deleted", _from_deleted), ("SRC_CD", "source", None),
+        ("FST_REG_DTM", "created_at", _kst), ("LST_CHG_DTM", "updated_at", _kst)]),
+}
+LEGACY_PREFIX = "ZZ_LEGACY_"
+
+
+def _migrate_legacy(c: _MySQL) -> dict[str, int]:
+    """예전 이름의 테이블이 있으면 표준 이름 테이블로 복사하고, 옛 테이블은 ZZ_LEGACY_<이름> 으로 바꿔 둔다.
+
+    · id 를 그대로 옮기고 INSERT IGNORE 라서, 도중에 실패해도 다시 실행하면 이어서 된다
+    · 옛 테이블은 지우지 않는다 (확인 후 직접 DROP). 이름이 바뀌어 다시 옮기는 일은 없다
+    """
+    moved: dict[str, int] = {}
+    for old, (new, cols) in _LEGACY.items():
+        found = c.execute(
+            "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = ?",
+            (old,)).fetchone()["n"]
+        if not found:
+            continue
+        rows = c.execute(f"SELECT * FROM `{old}`").fetchall()
+        col_sql = ", ".join(n for n, _, _ in cols)
+        marks = ", ".join("?" * len(cols))
+        data = [tuple((fn(r.get(src)) if fn else r.get(src)) for _, src, fn in cols) for r in rows]
+        for i in range(0, len(data), 500):
+            c.executemany(f"INSERT IGNORE INTO {new} ({col_sql}) VALUES ({marks})", data[i:i + 500])
+        c.execute(f"RENAME TABLE `{old}` TO `{LEGACY_PREFIX}{old}`")
+        moved[old] = len(rows)
+    if moved:
+        c.execute(f"INSERT INTO {T_CHG} (FST_REG_DTM, USR_ID, KIND_CD, TARGET_NM, ACT_CD, DETAIL_CNTS) VALUES (?,?,?,?,?,?)",
+                  (now(), "system", "ops", "db", "migrate",
+                   _j({"note": "예전 테이블을 표준 이름(TB_AI_*)으로 옮김. 옛 테이블은 ZZ_LEGACY_ 접두사로 보관", "rows": moved})))
+        log.info("예전 테이블 → TB_AI_* 이관 완료: %s", moved)
+    return moved
+
+
+# --------------------------------------------------------------------------
 # AI 사용 이력
 # --------------------------------------------------------------------------
 
 
 def write_audit(row: dict[str, Any]) -> None:
     execute(
-        """REPLACE INTO audit_log
-        (request_id, ts, user_id, user_role, session_id, workflow, question, answer,
-         kbs, citations, masked, steps, prompt_versions, model, degraded,
-         prompt_tokens, completion_tokens, llm_calls, latency_ms)
+        f"""REPLACE INTO {T_USE}
+        (REQ_ID, FST_REG_DTM, USR_ID, USR_ROLE_CD, SESS_ID, WF_NM, QSTN_CNTS, ANS_CNTS,
+         KB_JSON, CITE_JSON, MASK_JSON, STEP_JSON, PROMPT_VER_JSON, MODEL_NM, DEGRADED_YN,
+         PROMPT_TKN_CNT, CMPL_TKN_CNT, LLM_CALL_CNT, LATENCY_MS)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             row["request_id"], now(), row["user_id"], row["user_role"], row["session_id"],
             row["workflow"], crypto.enc(row["question"]), crypto.enc(row["answer"]),
             _j(row["kbs"]), _j(row["citations"]), _j(row["masked"]), _j(row["steps"]),
-            _j(row["prompt_versions"]), row["model"], int(row["degraded"]),
+            _j(row["prompt_versions"]), row["model"], _yn(row["degraded"]),
             row["prompt_tokens"], row["completion_tokens"], row["llm_calls"], row["latency_ms"],
         ),
     )
 
 
 def recent_logs(limit: int = 50) -> list[dict[str, Any]]:
-    return [_decode(r) for r in query("SELECT * FROM audit_log ORDER BY ts DESC LIMIT ?", (limit,))]
+    return [_decode(r) for r in query(f"SELECT {_sel(T_USE)} FROM {T_USE} ORDER BY FST_REG_DTM DESC LIMIT ?", (limit,))]
 
 
 def tokens_today(user_id: str) -> int:
     day = now()[:10]
-    r = query("SELECT SUM(prompt_tokens + completion_tokens) t FROM audit_log WHERE user_id = ? AND ts >= ?",
+    r = query(f"SELECT SUM(PROMPT_TKN_CNT + CMPL_TKN_CNT) AS t FROM {T_USE} WHERE USR_ID = ? AND FST_REG_DTM >= ?",
               (user_id, day))
     return int(r[0]["t"] or 0)
 
 
 def window_stats(minutes: int) -> dict[str, Any]:
     """최근 N분 지표 (알림 판단용)."""
-    since_iso = ago(minutes=minutes)
-    rows = query("SELECT latency_ms, degraded, request_id FROM audit_log WHERE ts >= ?", (since_iso,))
+    since = ago(minutes=minutes)
+    rows = query(f"SELECT LATENCY_MS AS latency_ms, (DEGRADED_YN = 'Y') AS degraded FROM {T_USE} WHERE FST_REG_DTM >= ?",
+                 (since,))
     lat = sorted(r["latency_ms"] or 0 for r in rows)
-    fb = query("SELECT score, COUNT(*) c FROM feedback WHERE ts >= ? GROUP BY score", (since_iso,))
+    fb = query(f"SELECT SCORE_VAL AS score, COUNT(*) AS c FROM {T_FDBK} WHERE FST_REG_DTM >= ? GROUP BY SCORE_VAL", (since,))
     fbd = {r["score"]: r["c"] for r in fb}
-    ml = query("SELECT COUNT(*) c, SUM(1 - ok) err FROM ml_prediction WHERE ts >= ?", (since_iso,))[0]
-    blocks = query("SELECT COUNT(*) c FROM rule_hit WHERE ts >= ? AND action = 'block'", (since_iso,))[0]["c"]
+    ml = query(f"SELECT COUNT(*) AS c, SUM(CASE WHEN SUCC_YN = 'N' THEN 1 ELSE 0 END) AS err "
+               f"FROM {T_PRED} WHERE FST_REG_DTM >= ?", (since,))[0]
+    blocks = query(f"SELECT COUNT(*) AS c FROM {T_HIT} WHERE FST_REG_DTM >= ? AND ACT_CD = 'block'", (since,))[0]["c"]
     return {
         "requests": len(rows),
         "degraded": sum(int(r["degraded"] or 0) for r in rows),
@@ -260,11 +404,12 @@ def window_stats(minutes: int) -> dict[str, Any]:
 
 def stats() -> dict[str, Any]:
     by_wf = query(
-        "SELECT workflow, COUNT(*) c, AVG(latency_ms) avg_ms, MAX(latency_ms) max_ms, "
-        "SUM(degraded) degraded, SUM(prompt_tokens+completion_tokens) tokens "
-        "FROM audit_log GROUP BY workflow ORDER BY c DESC"
+        f"SELECT WF_NM AS workflow, COUNT(*) AS c, AVG(LATENCY_MS) AS avg_ms, MAX(LATENCY_MS) AS max_ms, "
+        f"SUM(CASE WHEN DEGRADED_YN = 'Y' THEN 1 ELSE 0 END) AS degraded, "
+        f"SUM(PROMPT_TKN_CNT + CMPL_TKN_CNT) AS tokens FROM {T_USE} GROUP BY WF_NM ORDER BY c DESC"
     )
-    total = query("SELECT COUNT(*) c, AVG(latency_ms) avg_ms, SUM(degraded) deg FROM audit_log")[0]
+    total = query(f"SELECT COUNT(*) AS c, AVG(LATENCY_MS) AS avg_ms, "
+                  f"SUM(CASE WHEN DEGRADED_YN = 'Y' THEN 1 ELSE 0 END) AS deg FROM {T_USE}")[0]
     return {"total": total["c"] or 0, "avg_ms": total["avg_ms"] or 0,
             "degraded": total["deg"] or 0, "by_workflow": by_wf, "feedback": feedback_summary()}
 
@@ -276,32 +421,32 @@ def stats() -> dict[str, Any]:
 
 def add_memory(session_id: str, user_id: str, role: str, content: str) -> None:
     execute(
-        "INSERT INTO memory (session_id, user_id, ts, role, content) VALUES (?,?,?,?,?)",
+        f"INSERT INTO {T_MEM} (SESS_ID, USR_ID, FST_REG_DTM, ROLE_CD, CNTS) VALUES (?,?,?,?,?)",
         (session_id, user_id, now(), role, crypto.enc(content)),
     )
 
 
 def get_memory(session_id: str, turns: int) -> list[dict[str, str]]:
     rows = query(
-        "SELECT role, content FROM memory WHERE session_id=? ORDER BY id DESC LIMIT ?",
+        f"SELECT ROLE_CD AS role, CNTS AS content FROM {T_MEM} WHERE SESS_ID = ? ORDER BY MEM_ID DESC LIMIT ?",
         (session_id, turns * 2),
     )
     return [{"role": r["role"], "content": crypto.dec(r["content"]) or ""} for r in reversed(rows)]
 
 
 def clear_memory(session_id: str) -> None:
-    execute("DELETE FROM memory WHERE session_id=?", (session_id,))
+    execute(f"DELETE FROM {T_MEM} WHERE SESS_ID = ?", (session_id,))
 
 
 def add_feedback(request_id: str, user_id: str, score: int, comment: str) -> None:
     execute(
-        "INSERT INTO feedback (request_id, ts, user_id, score, comment) VALUES (?,?,?,?,?)",
+        f"INSERT INTO {T_FDBK} (REQ_ID, FST_REG_DTM, USR_ID, SCORE_VAL, CNTS) VALUES (?,?,?,?,?)",
         (request_id, now(), user_id, score, crypto.enc(comment)),
     )
 
 
 def feedback_summary() -> dict[str, int]:
-    rows = query("SELECT score, COUNT(*) c FROM feedback GROUP BY score")
+    rows = query(f"SELECT SCORE_VAL AS score, COUNT(*) AS c FROM {T_FDBK} GROUP BY SCORE_VAL")
     return {str(r["score"]): r["c"] for r in rows}
 
 
@@ -326,26 +471,26 @@ def _decode(r: dict[str, Any]) -> dict[str, Any]:
 
 
 def _log_where(f: dict[str, Any]) -> tuple[str, list[Any]]:
-    """검색 조건 → WHERE 절. 값은 모두 바인딩(?)으로 넘긴다."""
+    """검색 조건 → WHERE 절 (테이블 별칭 a). 값은 모두 바인딩(?)으로 넘긴다."""
     where, args = ["1=1"], []
     if f.get("user"):
-        where.append("a.user_id = ?"); args.append(f["user"])
+        where.append("a.USR_ID = ?"); args.append(f["user"])
     if f.get("workflow"):
-        where.append("a.workflow = ?"); args.append(f["workflow"])
+        where.append("a.WF_NM = ?"); args.append(f["workflow"])
     if f.get("since"):
-        where.append("a.ts >= ?"); args.append(f["since"])
+        where.append("a.FST_REG_DTM >= ?"); args.append(f["since"])
     if f.get("until"):
-        where.append("a.ts < ?"); args.append(f["until"])
+        where.append("a.FST_REG_DTM < ?"); args.append(f["until"])
     if f.get("degraded"):
-        where.append("a.degraded = 1")
+        where.append("a.DEGRADED_YN = 'Y'")
     if f.get("q") and not crypto.enabled():   # 암호화 중이면 DB 가 글을 못 읽으므로 search_logs 가 풀어서 찾는다
-        where.append("(a.question LIKE ? OR a.answer LIKE ?)")
+        where.append("(a.QSTN_CNTS LIKE ? OR a.ANS_CNTS LIKE ?)")
         like = "%" + str(f["q"]).replace("%", "").replace("_", "") + "%"
         args += [like, like]
     if f.get("prompt"):
-        where.append("a.prompt_versions LIKE ?"); args.append(f'%"{f["prompt"]}"%')
+        where.append("a.PROMPT_VER_JSON LIKE ?"); args.append(f'%"{f["prompt"]}"%')
     if f.get("score") is not None:
-        where.append("EXISTS (SELECT 1 FROM feedback x WHERE x.request_id = a.request_id AND x.score = ?)")
+        where.append(f"EXISTS (SELECT 1 FROM {T_FDBK} x WHERE x.REQ_ID = a.REQ_ID AND x.SCORE_VAL = ?)")
         args.append(int(f["score"]))
     return " AND ".join(where), args
 
@@ -355,46 +500,48 @@ _ENCRYPTED_SCAN_LIMIT = 20_000  # 암호화 상태에서 검색어로 찾을 때
 
 def search_logs(f: dict[str, Any], limit: int = 50, offset: int = 0) -> dict[str, Any]:
     where, args = _log_where(f)
-    select = """SELECT a.*, (SELECT MIN(score) FROM feedback x WHERE x.request_id = a.request_id) AS feedback
-                FROM audit_log a WHERE {where} ORDER BY a.ts DESC"""
+    head = (f"SELECT {_sel(T_USE, 'a.')}, (SELECT MIN(x.SCORE_VAL) FROM {T_FDBK} x WHERE x.REQ_ID = a.REQ_ID) AS feedback "
+            f"FROM {T_USE} a WHERE ")
     if f.get("q") and crypto.enabled():
         q = str(f["q"])
-        cand = query(f"SELECT a.request_id, a.question, a.answer FROM audit_log a WHERE {where} "
-                     "ORDER BY a.ts DESC LIMIT ?", tuple(args + [_ENCRYPTED_SCAN_LIMIT]))
+        cand = query(f"SELECT a.REQ_ID AS request_id, a.QSTN_CNTS AS question, a.ANS_CNTS AS answer FROM {T_USE} a "
+                     f"WHERE {where} ORDER BY a.FST_REG_DTM DESC LIMIT ?", tuple(args + [_ENCRYPTED_SCAN_LIMIT]))
         ids = [c["request_id"] for c in cand
                if q in (crypto.dec(c["question"]) or "") or q in (crypto.dec(c["answer"]) or "")]
         page = ids[offset: offset + limit]
         if not page:
             return {"total": len(ids), "rows": []}
         marks = ",".join("?" * len(page))
-        rows = query(select.format(where=f"a.request_id IN ({marks})"), tuple(page))
+        rows = query(head + f"a.REQ_ID IN ({marks}) ORDER BY a.FST_REG_DTM DESC", tuple(page))
         return {"total": len(ids), "rows": [_decode(r) for r in rows]}
 
-    total = query(f"SELECT COUNT(*) c FROM audit_log a WHERE {where}", tuple(args))[0]["c"]
-    rows = query(select.format(where=where) + " LIMIT ? OFFSET ?", tuple(args + [limit, offset]))
+    total = query(f"SELECT COUNT(*) AS c FROM {T_USE} a WHERE {where}", tuple(args))[0]["c"]
+    rows = query(head + where + " ORDER BY a.FST_REG_DTM DESC LIMIT ? OFFSET ?", tuple(args + [limit, offset]))
     return {"total": total, "rows": [_decode(r) for r in rows]}
 
 
 def log_detail(request_id: str) -> dict[str, Any] | None:
-    rows = query("SELECT * FROM audit_log WHERE request_id = ?", (request_id,))
+    rows = query(f"SELECT {_sel(T_USE)} FROM {T_USE} WHERE REQ_ID = ?", (request_id,))
     if not rows:
         return None
     r = _decode(rows[0])
     r["feedback"] = query(
-        "SELECT ts, user_id, score, comment FROM feedback WHERE request_id = ? ORDER BY id", (request_id,))
+        f"SELECT {_sel(T_FDBK, skip=('id', 'request_id'))} FROM {T_FDBK} WHERE REQ_ID = ? ORDER BY FDBK_ID", (request_id,))
     for fb in r["feedback"]:
         fb["comment"] = crypto.dec(fb["comment"])
-    r["rule_hits"] = query("SELECT rule_id, kind, stage, action FROM rule_hit WHERE request_id = ? ORDER BY id",
-                           (request_id,))
+    r["rule_hits"] = query(
+        f"SELECT {_sel(T_HIT, skip=('id', 'ts', 'request_id', 'user_id', 'workflow'))} FROM {T_HIT} "
+        f"WHERE REQ_ID = ? ORDER BY HIT_ID", (request_id,))
     return r
 
 
 def quality(since: str | None = None) -> dict[str, Any]:
     """프롬프트 버전·모델별 품질 지표: 건수, 지연, 폴백 비율, 👍/👎."""
-    cond, args = ("WHERE a.ts >= ?", (since,)) if since else ("", ())
-    base = f"""SELECT a.request_id, a.prompt_versions, a.model, a.latency_ms, a.degraded,
-                      (SELECT MIN(score) FROM feedback x WHERE x.request_id = a.request_id) AS fb
-               FROM audit_log a {cond}"""
+    cond, args = ("WHERE a.FST_REG_DTM >= ?", (since,)) if since else ("", ())
+    base = f"""SELECT a.REQ_ID AS request_id, a.PROMPT_VER_JSON AS prompt_versions, a.MODEL_NM AS model,
+                      a.LATENCY_MS AS latency_ms, (a.DEGRADED_YN = 'Y') AS degraded,
+                      (SELECT MIN(x.SCORE_VAL) FROM {T_FDBK} x WHERE x.REQ_ID = a.REQ_ID) AS fb
+               FROM {T_USE} a {cond}"""
     rows = query(base, args)
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
@@ -431,15 +578,16 @@ def finetune_rows(min_score: int = 1, workflow: str | None = None, limit: int = 
     """파인튜닝 학습 데이터 후보: 좋은 평가를 받은 질문·답변 (이미 마스킹된 값)."""
     where, args = "", [min_score, limit]
     if workflow:
-        where, args = "WHERE a.workflow = ?", [workflow, min_score, limit]
+        where, args = "WHERE a.WF_NM = ?", [workflow, min_score, limit]
     # 한 응답에 평가가 여러 개면 가장 나쁜 점수 기준 (한 명이라도 👎 면 제외)
     rows = query(
-        f"""SELECT a.request_id, a.ts, a.workflow, a.question, a.answer, a.prompt_versions, a.model,
-                   MIN(f.score) AS score
-            FROM audit_log a JOIN feedback f ON f.request_id = a.request_id
+        f"""SELECT a.REQ_ID AS request_id, a.FST_REG_DTM AS ts, a.WF_NM AS workflow, a.QSTN_CNTS AS question,
+                   a.ANS_CNTS AS answer, a.PROMPT_VER_JSON AS prompt_versions, a.MODEL_NM AS model,
+                   MIN(f.SCORE_VAL) AS score
+            FROM {T_USE} a JOIN {T_FDBK} f ON f.REQ_ID = a.REQ_ID
             {where}
-            GROUP BY a.request_id HAVING MIN(f.score) >= ?
-            ORDER BY a.ts DESC LIMIT ?""",
+            GROUP BY a.REQ_ID HAVING MIN(f.SCORE_VAL) >= ?
+            ORDER BY a.FST_REG_DTM DESC LIMIT ?""",
         tuple(args),
     )
     for r in rows:
@@ -453,29 +601,31 @@ def finetune_rows(min_score: int = 1, workflow: str | None = None, limit: int = 
 
 
 def get_override(key: str) -> str | None:
-    rows = query("SELECT value FROM setting_override WHERE `key` = ?", (key,))
+    rows = query(f"SELECT SET_VAL AS value FROM {T_SET} WHERE SET_KEY = ?", (key,))
     return rows[0]["value"] if rows else None
 
 
 def overrides(prefix: str = "") -> list[dict[str, Any]]:
-    return query("SELECT * FROM setting_override WHERE `key` LIKE ? ORDER BY `key`", (prefix + "%",))
+    return query(f"SELECT {_sel(T_SET)} FROM {T_SET} WHERE SET_KEY LIKE ? ORDER BY SET_KEY", (prefix + "%",))
 
 
 def set_override(key: str, value: str | None, user_id: str) -> None:
     if value is None:
-        execute("DELETE FROM setting_override WHERE `key` = ?", (key,))
+        execute(f"DELETE FROM {T_SET} WHERE SET_KEY = ?", (key,))
     else:
+        t = now()
         execute(
-            """INSERT INTO setting_override (`key`, value, changed_by, changed_at) VALUES (?,?,?,?)
-               ON DUPLICATE KEY UPDATE value=VALUES(value), changed_by=VALUES(changed_by),
-               changed_at=VALUES(changed_at)""",
-            (key, value, user_id, now()),
+            f"""INSERT INTO {T_SET} (SET_KEY, SET_VAL, FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID)
+                VALUES (?,?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE SET_VAL=VALUES(SET_VAL), LST_CHG_DTM=VALUES(LST_CHG_DTM),
+                LST_CHG_ID=VALUES(LST_CHG_ID)""",
+            (key, value, t, user_id, t, user_id),
         )
 
 
 def log_change(user_id: str, kind: str, target: str, action: str, detail: Any = None) -> None:
     execute(
-        "INSERT INTO change_log (ts, user_id, kind, target, action, detail) VALUES (?,?,?,?,?,?)",
+        f"INSERT INTO {T_CHG} (FST_REG_DTM, USR_ID, KIND_CD, TARGET_NM, ACT_CD, DETAIL_CNTS) VALUES (?,?,?,?,?,?)",
         (now(), user_id, kind, target, action, _j(detail) if detail is not None else ""),
     )
 
@@ -483,10 +633,10 @@ def log_change(user_id: str, kind: str, target: str, action: str, detail: Any = 
 def changes(kind: str | None = None, target: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
     where, args = ["1=1"], []
     if kind:
-        where.append("kind = ?"); args.append(kind)
+        where.append("KIND_CD = ?"); args.append(kind)
     if target:
-        where.append("target = ?"); args.append(target)
-    return query(f"SELECT * FROM change_log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+        where.append("TARGET_NM = ?"); args.append(target)
+    return query(f"SELECT {_sel(T_CHG)} FROM {T_CHG} WHERE {' AND '.join(where)} ORDER BY CHG_ID DESC LIMIT ?",
                  tuple(args + [limit]))
 
 
@@ -496,13 +646,13 @@ def changes(kind: str | None = None, target: str | None = None, limit: int = 100
 
 
 def prompt_versions_db() -> list[dict[str, Any]]:
-    return query("SELECT * FROM prompt_version ORDER BY name, created_at")
+    return query(f"SELECT {_sel(T_PVER)} FROM {T_PVER} ORDER BY PROMPT_NM, FST_REG_DTM, PROMPT_VER")
 
 
 def add_prompt_version(name: str, version: str, system: str, user: str, note: str, created_by: str) -> None:
     execute(
-        """INSERT INTO prompt_version (name, version, `system`, `user`, note, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?)""",
+        f"""INSERT INTO {T_PVER} (PROMPT_NM, PROMPT_VER, SYS_CNTS, USR_CNTS, RMK, FST_REG_ID, FST_REG_DTM)
+            VALUES (?,?,?,?,?,?,?)""",
         (name, version, system, user, note, created_by, now()),
     )
 
@@ -515,8 +665,8 @@ def add_prompt_version(name: str, version: str, system: str, user: str, note: st
 def add_eval_run(row: dict[str, Any]) -> int:
     with _lock:
         cur = conn().execute(
-            """INSERT INTO eval_run (ts, user_id, eval_set, overrides, llm_mode, cases, passed,
-               checks, checks_ok, avg_ms, results) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            f"""INSERT INTO {T_EVAL} (FST_REG_DTM, USR_ID, EVAL_SET_NM, OVRD_JSON, LLM_MODE_CD, CASE_CNT, PASS_CNT,
+                CHK_CNT, CHK_OK_CNT, AVG_MS, RESULT_JSON) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (now(), row["user_id"], row["eval_set"], _j(row["overrides"]), row["llm_mode"],
              row["cases"], row["passed"], row["checks"], row["checks_ok"], row["avg_ms"],
              _j(row["results"])),
@@ -526,15 +676,14 @@ def add_eval_run(row: dict[str, Any]) -> int:
 
 
 def eval_runs(limit: int = 30) -> list[dict[str, Any]]:
-    rows = query("SELECT id, ts, user_id, eval_set, overrides, llm_mode, cases, passed, checks, "
-                 "checks_ok, avg_ms FROM eval_run ORDER BY id DESC LIMIT ?", (limit,))
+    rows = query(f"SELECT {_sel(T_EVAL, skip=('results',))} FROM {T_EVAL} ORDER BY EVAL_ID DESC LIMIT ?", (limit,))
     for r in rows:
         r["overrides"] = json.loads(r["overrides"] or "{}")
     return rows
 
 
 def eval_run_detail(run_id: int) -> dict[str, Any] | None:
-    rows = query("SELECT * FROM eval_run WHERE id = ?", (run_id,))
+    rows = query(f"SELECT {_sel(T_EVAL)} FROM {T_EVAL} WHERE EVAL_ID = ?", (run_id,))
     if not rows:
         return None
     r = rows[0]
@@ -549,7 +698,7 @@ def eval_run_detail(run_id: int) -> dict[str, Any] | None:
 
 
 def rule_defs_db() -> list[dict[str, Any]]:
-    rows = query("SELECT * FROM rule_def ORDER BY id")
+    rows = query(f"SELECT {_sel(T_RULE)} FROM {T_RULE} ORDER BY RULE_ID")
     for r in rows:
         r["body"] = json.loads(r["body"] or "{}")
     return rows
@@ -559,20 +708,22 @@ def save_rule_def(rule_id: str, body: dict | None, user_id: str, deleted: bool =
     """규칙 저장 (없으면 추가). 저장할 때마다 version 이 1 씩 오른다."""
     with _lock:
         c = conn()
-        cur = c.execute("SELECT version FROM rule_def WHERE id = ?", (rule_id,)).fetchone()
+        cur = c.execute(f"SELECT RULE_VER AS version FROM {T_RULE} WHERE RULE_ID = ?", (rule_id,)).fetchone()
         version = (cur["version"] + 1) if cur else 1
+        t = now()
         c.execute(
-            """INSERT INTO rule_def (id, body, deleted, version, changed_by, changed_at) VALUES (?,?,?,?,?,?)
-               ON DUPLICATE KEY UPDATE body=VALUES(body), deleted=VALUES(deleted),
-               version=VALUES(version), changed_by=VALUES(changed_by), changed_at=VALUES(changed_at)""",
-            (rule_id, _j(body or {}), int(deleted), version, user_id, now()),
+            f"""INSERT INTO {T_RULE} (RULE_ID, BODY_JSON, USE_YN, RULE_VER, FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID)
+                VALUES (?,?,?,?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE BODY_JSON=VALUES(BODY_JSON), USE_YN=VALUES(USE_YN),
+                RULE_VER=VALUES(RULE_VER), LST_CHG_DTM=VALUES(LST_CHG_DTM), LST_CHG_ID=VALUES(LST_CHG_ID)""",
+            (rule_id, _j(body or {}), _use_yn(deleted), version, t, user_id, t, user_id),
         )
         c.commit()
         return version
 
 
 def drop_rule_def(rule_id: str) -> None:
-    execute("DELETE FROM rule_def WHERE id = ?", (rule_id,))
+    execute(f"DELETE FROM {T_RULE} WHERE RULE_ID = ?", (rule_id,))
 
 
 def add_rule_hits(hits: list[dict[str, Any]]) -> None:
@@ -580,8 +731,8 @@ def add_rule_hits(hits: list[dict[str, Any]]) -> None:
         return
     with _lock:
         conn().executemany(
-            """INSERT INTO rule_hit (ts, request_id, user_id, workflow, rule_id, kind, stage, action)
-               VALUES (?,?,?,?,?,?,?,?)""",
+            f"""INSERT INTO {T_HIT} (FST_REG_DTM, REQ_ID, USR_ID, WF_NM, RULE_ID, RULE_KIND_CD, STAGE_CD, ACT_CD)
+                VALUES (?,?,?,?,?,?,?,?)""",
             [(now(), h.get("request_id", ""), h.get("user_id", ""), h.get("workflow", ""),
               h["rule_id"], h.get("kind", ""), h.get("stage", ""), h.get("action", "")) for h in hits],
         )
@@ -589,8 +740,8 @@ def add_rule_hits(hits: list[dict[str, Any]]) -> None:
 
 
 def rule_hit_counts(days: int = 30) -> dict[str, dict[str, int]]:
-    rows = query("SELECT rule_id, action, COUNT(*) c FROM rule_hit WHERE ts >= ? GROUP BY rule_id, action",
-                 (ago(days=days),))
+    rows = query(f"SELECT RULE_ID AS rule_id, ACT_CD AS action, COUNT(*) AS c FROM {T_HIT} "
+                 f"WHERE FST_REG_DTM >= ? GROUP BY RULE_ID, ACT_CD", (ago(days=days),))
     out: dict[str, dict[str, int]] = {}
     for r in rows:
         out.setdefault(r["rule_id"], {})[r["action"]] = r["c"]
@@ -599,8 +750,8 @@ def rule_hit_counts(days: int = 30) -> dict[str, dict[str, int]]:
 
 def recent_rule_hits(limit: int = 100, rule_id: str | None = None) -> list[dict[str, Any]]:
     if rule_id:
-        return query("SELECT * FROM rule_hit WHERE rule_id = ? ORDER BY id DESC LIMIT ?", (rule_id, limit))
-    return query("SELECT * FROM rule_hit ORDER BY id DESC LIMIT ?", (limit,))
+        return query(f"SELECT {_sel(T_HIT)} FROM {T_HIT} WHERE RULE_ID = ? ORDER BY HIT_ID DESC LIMIT ?", (rule_id, limit))
+    return query(f"SELECT {_sel(T_HIT)} FROM {T_HIT} ORDER BY HIT_ID DESC LIMIT ?", (limit,))
 
 
 # --------------------------------------------------------------------------
@@ -609,37 +760,37 @@ def recent_rule_hits(limit: int = 100, rule_id: str | None = None) -> list[dict[
 
 
 def ml_models_db() -> list[dict[str, Any]]:
-    rows = query("SELECT * FROM ml_model ORDER BY name")
+    rows = query(f"SELECT {_sel(T_MLM)} FROM {T_MLM} ORDER BY MODEL_NM")
     for r in rows:
         r["body"] = json.loads(r["body"] or "{}")
     return rows
 
 
 def add_ml_model(name: str, body: dict, user_id: str) -> None:
-    execute("INSERT INTO ml_model (name, body, created_by, created_at) VALUES (?,?,?,?)",
-            (name, _j(body), user_id, now()))
+    execute(f"INSERT INTO {T_MLM} (MODEL_NM, BODY_JSON, FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID) "
+            f"VALUES (?,?,?,?,?,?)", (name, _j(body), now(), user_id, now(), user_id))
 
 
 def ml_versions_db() -> list[dict[str, Any]]:
-    rows = query("SELECT * FROM ml_version ORDER BY name, created_at")
+    rows = query(f"SELECT {_sel(T_MLV)} FROM {T_MLV} ORDER BY MODEL_NM, FST_REG_DTM, MODEL_VER")
     for r in rows:
         r["body"] = json.loads(r["body"] or "{}")
     return rows
 
 
 def add_ml_version(name: str, version: str, body: dict, user_id: str) -> None:
-    execute("INSERT INTO ml_version (name, version, body, created_by, created_at) VALUES (?,?,?,?,?)",
-            (name, version, _j(body), user_id, now()))
+    execute(f"INSERT INTO {T_MLV} (MODEL_NM, MODEL_VER, BODY_JSON, FST_REG_DTM, FST_REG_ID) VALUES (?,?,?,?,?)",
+            (name, version, _j(body), now(), user_id))
 
 
 def add_prediction(row: dict[str, Any]) -> int:
     with _lock:
         cur = conn().execute(
-            """INSERT INTO ml_prediction (ts, user_id, request_id, model, version, features, output,
-               prediction, label, ok, error, ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            f"""INSERT INTO {T_PRED} (FST_REG_DTM, USR_ID, REQ_ID, MODEL_NM, MODEL_VER, FEAT_JSON, OUT_JSON,
+                PRED_VAL, PRED_LABEL, SUCC_YN, ERR_MSG, ELAPSED_MS) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (now(), row["user_id"], row.get("request_id", ""), row["model"], row["version"],
              crypto.enc(_j(row["features"])), _j(row.get("output")), row.get("prediction"),
-             row.get("label"), int(row["ok"]), row.get("error", ""), row["ms"]),
+             row.get("label"), _yn(row["ok"]), row.get("error", ""), row["ms"]),
         )
         conn().commit()
         return int(cur.lastrowid)
@@ -648,8 +799,8 @@ def add_prediction(row: dict[str, Any]) -> int:
 def set_actual(pred_id: int, actual: float | None = None, actual_label: str | None = None) -> bool:
     with _lock:
         cur = conn().execute(
-            "UPDATE ml_prediction SET actual = COALESCE(?, actual), actual_label = COALESCE(?, actual_label), "
-            "actual_at = ? WHERE id = ?", (actual, actual_label, now(), pred_id))
+            f"UPDATE {T_PRED} SET ACT_VAL = COALESCE(?, ACT_VAL), ACT_LABEL = COALESCE(?, ACT_LABEL), "
+            f"ACT_DTM = ? WHERE PRED_ID = ?", (actual, actual_label, now(), pred_id))
         conn().commit()
         return cur.rowcount > 0
 
@@ -661,8 +812,8 @@ def set_actual_for_request(request_id: str, model: str, actual: float | None = N
         return 0
     with _lock:
         cur = conn().execute(
-            "UPDATE ml_prediction SET actual = COALESCE(?, actual), actual_label = COALESCE(?, actual_label), "
-            "actual_at = ? WHERE request_id = ? AND model = ? AND ok = 1",
+            f"UPDATE {T_PRED} SET ACT_VAL = COALESCE(?, ACT_VAL), ACT_LABEL = COALESCE(?, ACT_LABEL), "
+            f"ACT_DTM = ? WHERE REQ_ID = ? AND MODEL_NM = ? AND SUCC_YN = 'Y'",
             (actual, actual_label, now(), request_id, model))
         conn().commit()
         return cur.rowcount
@@ -670,9 +821,9 @@ def set_actual_for_request(request_id: str, model: str, actual: float | None = N
 
 def predictions(model: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
     if model:
-        rows = query("SELECT * FROM ml_prediction WHERE model = ? ORDER BY id DESC LIMIT ?", (model, limit))
+        rows = query(f"SELECT {_sel(T_PRED)} FROM {T_PRED} WHERE MODEL_NM = ? ORDER BY PRED_ID DESC LIMIT ?", (model, limit))
     else:
-        rows = query("SELECT * FROM ml_prediction ORDER BY id DESC LIMIT ?", (limit,))
+        rows = query(f"SELECT {_sel(T_PRED)} FROM {T_PRED} ORDER BY PRED_ID DESC LIMIT ?", (limit,))
     for r in rows:
         try:
             r["features"] = json.loads(crypto.dec(r["features"]) or "{}")
@@ -685,15 +836,17 @@ def predictions(model: str | None = None, limit: int = 100) -> list[dict[str, An
 def ml_metrics(model: str) -> list[dict[str, Any]]:
     """버전별 호출 수 · 오류율 · 평균 지연 · 실제값이 들어온 건의 MAE."""
     rows = query(
-        """SELECT version, COUNT(*) calls, SUM(1 - ok) errors, AVG(ms) avg_ms, AVG(prediction) avg_pred,
-                  SUM(CASE WHEN actual IS NOT NULL AND ok = 1 THEN 1 ELSE 0 END) labeled,
-                  AVG(CASE WHEN actual IS NOT NULL AND ok = 1 THEN ABS(prediction - actual) END) mae,
-                  AVG(CASE WHEN actual IS NOT NULL AND actual > 0 AND ok = 1
-                           THEN ABS(prediction - actual) / actual END) mape,
-                  SUM(CASE WHEN actual_label IS NOT NULL AND ok = 1 THEN 1 ELSE 0 END) labeled_cls,
-                  AVG(CASE WHEN actual_label IS NOT NULL AND ok = 1
-                           THEN (CASE WHEN label = actual_label THEN 1.0 ELSE 0.0 END) END) accuracy
-           FROM ml_prediction WHERE model = ? GROUP BY version ORDER BY version""",
+        f"""SELECT MODEL_VER AS version, COUNT(*) AS calls,
+                  SUM(CASE WHEN SUCC_YN = 'N' THEN 1 ELSE 0 END) AS errors,
+                  AVG(ELAPSED_MS) AS avg_ms, AVG(PRED_VAL) AS avg_pred,
+                  SUM(CASE WHEN ACT_VAL IS NOT NULL AND SUCC_YN = 'Y' THEN 1 ELSE 0 END) AS labeled,
+                  AVG(CASE WHEN ACT_VAL IS NOT NULL AND SUCC_YN = 'Y' THEN ABS(PRED_VAL - ACT_VAL) END) AS mae,
+                  AVG(CASE WHEN ACT_VAL IS NOT NULL AND ACT_VAL > 0 AND SUCC_YN = 'Y'
+                           THEN ABS(PRED_VAL - ACT_VAL) / ACT_VAL END) AS mape,
+                  SUM(CASE WHEN ACT_LABEL IS NOT NULL AND SUCC_YN = 'Y' THEN 1 ELSE 0 END) AS labeled_cls,
+                  AVG(CASE WHEN ACT_LABEL IS NOT NULL AND SUCC_YN = 'Y'
+                           THEN (CASE WHEN PRED_LABEL = ACT_LABEL THEN 1.0 ELSE 0.0 END) END) AS accuracy
+           FROM {T_PRED} WHERE MODEL_NM = ? GROUP BY MODEL_VER ORDER BY MODEL_VER""",
         (model,),
     )
     for r in rows:
@@ -717,13 +870,13 @@ def purge(audit_days: int, memory_days: int) -> dict[str, int]:
         if audit_days > 0:
             cut = ago(days=audit_days)
             out["feedback"] = c.execute(
-                "DELETE FROM feedback WHERE request_id IN (SELECT request_id FROM audit_log WHERE ts < ?)",
+                f"DELETE FROM {T_FDBK} WHERE REQ_ID IN (SELECT REQ_ID FROM {T_USE} WHERE FST_REG_DTM < ?)",
                 (cut,)).rowcount
-            out["audit"] = c.execute("DELETE FROM audit_log WHERE ts < ?", (cut,)).rowcount
-            out["rule_hit"] = c.execute("DELETE FROM rule_hit WHERE ts < ?", (cut,)).rowcount
-            out["ml_prediction"] = c.execute("DELETE FROM ml_prediction WHERE ts < ?", (cut,)).rowcount
+            out["audit"] = c.execute(f"DELETE FROM {T_USE} WHERE FST_REG_DTM < ?", (cut,)).rowcount
+            out["rule_hit"] = c.execute(f"DELETE FROM {T_HIT} WHERE FST_REG_DTM < ?", (cut,)).rowcount
+            out["ml_prediction"] = c.execute(f"DELETE FROM {T_PRED} WHERE FST_REG_DTM < ?", (cut,)).rowcount
         if memory_days > 0:
-            out["memory"] = c.execute("DELETE FROM memory WHERE ts < ?", (ago(days=memory_days),)).rowcount
+            out["memory"] = c.execute(f"DELETE FROM {T_MEM} WHERE FST_REG_DTM < ?", (ago(days=memory_days),)).rowcount
         c.commit()
     return out
 
@@ -737,42 +890,41 @@ def upsert_listing(item_id: str, *, source: str, request_id: str | None = None, 
                    title: str | None = None, price: int | None = None, sold: bool | None = None,
                    sold_price: int | None = None, deleted: bool | None = None) -> dict[str, Any]:
     """비어 있는 값은 기존 값을 유지한다 (수정 이벤트는 바뀐 것만 와도 된다)."""
+    sold_yn, use_yn, t = _yn(sold), _use_yn(deleted), now()
     with _lock:
         c = conn()
         c.execute(
-            """INSERT INTO listing_sample (item_id, request_id, category, title, price, sold, sold_price,
-                                           deleted, source, created_at, updated_at)
-               VALUES (?,?,?,?,?,COALESCE(?,0),?,COALESCE(?,0),?,?,?)
+            f"""INSERT INTO {T_SAMP} (ITEM_ID, DRAFT_REQ_ID, CTGY_CD, TITLE, PRICE, SOLD_YN, SOLD_PRICE,
+                                      USE_YN, SRC_CD, FST_REG_DTM, LST_CHG_DTM)
+               VALUES (?,?,?,?,?,COALESCE(?,'N'),?,COALESCE(?,'Y'),?,?,?)
                ON DUPLICATE KEY UPDATE
-                 request_id = COALESCE(VALUES(request_id), request_id),
-                 category   = COALESCE(VALUES(category), category),
-                 title      = COALESCE(VALUES(title), title),
-                 price      = COALESCE(VALUES(price), price),
-                 sold       = COALESCE(?, sold),
-                 sold_price = COALESCE(VALUES(sold_price), sold_price),
-                 deleted    = COALESCE(?, deleted),
-                 updated_at = VALUES(updated_at)""",
-            (item_id, request_id, category, title, price, _b(sold), sold_price, _b(deleted), source,
-             now(), now(), _b(sold), _b(deleted)),
+                 DRAFT_REQ_ID = COALESCE(VALUES(DRAFT_REQ_ID), DRAFT_REQ_ID),
+                 CTGY_CD      = COALESCE(VALUES(CTGY_CD), CTGY_CD),
+                 TITLE        = COALESCE(VALUES(TITLE), TITLE),
+                 PRICE        = COALESCE(VALUES(PRICE), PRICE),
+                 SOLD_YN      = COALESCE(?, SOLD_YN),
+                 SOLD_PRICE   = COALESCE(VALUES(SOLD_PRICE), SOLD_PRICE),
+                 USE_YN       = COALESCE(?, USE_YN),
+                 LST_CHG_DTM  = VALUES(LST_CHG_DTM)""",
+            (item_id, request_id, category, title, price, sold_yn, sold_price, use_yn, source, t, t,
+             sold_yn, use_yn),
         )
         c.commit()
-        row = c.execute("SELECT * FROM listing_sample WHERE item_id = ?", (item_id,)).fetchone()
+        row = c.execute(f"SELECT {_sel(T_SAMP)} FROM {T_SAMP} WHERE ITEM_ID = ?", (item_id,)).fetchone()
     return dict(row)
 
 
-def _b(v: bool | None) -> int | None:
-    return None if v is None else int(bool(v))
-
-
 def listing_samples(limit: int = 50_000) -> list[dict[str, Any]]:
-    return query("SELECT * FROM listing_sample WHERE deleted = 0 ORDER BY item_id LIMIT ?", (limit,))
+    return query(f"SELECT {_sel(T_SAMP)} FROM {T_SAMP} WHERE USE_YN = 'Y' ORDER BY ITEM_ID LIMIT ?", (limit,))
 
 
 def listing_stats() -> dict[str, Any]:
-    rows = query("""SELECT category, COUNT(*) n, SUM(sold) sold, SUM(CASE WHEN price > 0 THEN 1 ELSE 0 END) priced,
-                           SUM(CASE WHEN request_id IS NOT NULL AND request_id != '' THEN 1 ELSE 0 END) from_ai
-                    FROM listing_sample WHERE deleted = 0 GROUP BY category ORDER BY n DESC""")
-    total = query("SELECT COUNT(*) n, SUM(deleted) deleted FROM listing_sample")[0]
+    rows = query(f"""SELECT CTGY_CD AS category, COUNT(*) AS n,
+                           SUM(CASE WHEN SOLD_YN = 'Y' THEN 1 ELSE 0 END) AS sold,
+                           SUM(CASE WHEN PRICE > 0 THEN 1 ELSE 0 END) AS priced,
+                           SUM(CASE WHEN DRAFT_REQ_ID IS NOT NULL AND DRAFT_REQ_ID != '' THEN 1 ELSE 0 END) AS from_ai
+                    FROM {T_SAMP} WHERE USE_YN = 'Y' GROUP BY CTGY_CD ORDER BY n DESC""")
+    total = query(f"SELECT COUNT(*) AS n, SUM(CASE WHEN USE_YN = 'N' THEN 1 ELSE 0 END) AS deleted FROM {T_SAMP}")[0]
     return {"total": total["n"] or 0, "deleted": total["deleted"] or 0, "by_category": rows,
-            "recent": query("SELECT item_id, category, title, price, sold, sold_price, source, updated_at "
-                            "FROM listing_sample ORDER BY updated_at DESC LIMIT 20")}
+            "recent": query(f"SELECT {_sel(T_SAMP, skip=('request_id', 'deleted', 'created_at'))} FROM {T_SAMP} "
+                            f"ORDER BY LST_CHG_DTM DESC LIMIT 20")}
