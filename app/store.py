@@ -1,4 +1,9 @@
-"""SQLite 하나로 AI 사용 이력 · 대화 메모리 · 피드백 · 관리자 변경 · 규칙/ML 기록을 보관한다.
+"""저장소: AI 사용 이력 · 대화 메모리 · 피드백 · 관리자 변경 · 규칙/ML 기록 · 학습 데이터.
+
+DB 는 설정으로 고른다.
+  · AICORE_DB_URL 이 비어 있으면  SQLite 파일 (AICORE_DB_PATH, 기본 var/aicore.sqlite) — 로컬 개발·테스트
+  · mysql://사용자@호스트:포트/스키마  MySQL·MariaDB — 운영. 비밀번호는 AICORE_DB_PASSWORD (value.env / k8s Secret)
+SQL 은 한 벌로 쓰고, MySQL 일 때만 연결 계층(_MySQL)이 문법 차이(?, ON CONFLICT, INSERT OR REPLACE)를 바꿔 준다.
 
 · question/answer 에는 마스킹된 값이 들어간다 - 원문 개인정보는 저장하지 않는다.
 · AICORE_DATA_KEY 가 있으면 사람이 쓴 글(질문·답변·메모리·의견·ML 입력값)은 암호화해 저장한다 (crypto.py).
@@ -8,16 +13,26 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from . import crypto
 from .config import settings
 
+log = logging.getLogger("aicore.store")
 _lock = threading.Lock()
-_conn: sqlite3.Connection | None = None
+_conn: Any = None
+
+# 테이블 목록 (SQLite → MySQL 이관 순서)
+TABLES = ["audit_log", "memory", "feedback", "prompt_version", "setting_override", "change_log", "eval_run",
+          "rule_def", "rule_hit", "ml_model", "ml_version", "ml_prediction", "listing_sample"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -29,6 +44,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   llm_calls INTEGER DEFAULT 0, latency_ms REAL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_user_ts ON audit_log(user_id, ts);
 
 CREATE TABLE IF NOT EXISTS memory (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, user_id TEXT,
@@ -42,47 +58,38 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_req ON feedback(request_id);
 
--- 관리자가 화면에서 만든 프롬프트 버전 (이미지 안의 YAML 은 기본값, 여기는 덧붙인 버전)
 CREATE TABLE IF NOT EXISTS prompt_version (
-  name TEXT, version TEXT, system TEXT, user TEXT, note TEXT,
+  name TEXT, version TEXT, `system` TEXT, `user` TEXT, note TEXT,
   created_by TEXT, created_at TEXT, PRIMARY KEY (name, version)
 );
 
--- 운영 중 바꾼 설정 (prompt.active.<이름>, model.<용도>). 재시작해도 유지된다
 CREATE TABLE IF NOT EXISTS setting_override (
-  key TEXT PRIMARY KEY, value TEXT, changed_by TEXT, changed_at TEXT
+  `key` TEXT PRIMARY KEY, value TEXT, changed_by TEXT, changed_at TEXT
 );
 
--- 관리자 변경 이력 (누가 언제 무엇을 바꿨나)
 CREATE TABLE IF NOT EXISTS change_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, user_id TEXT,
   kind TEXT, target TEXT, action TEXT, detail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_change_ts ON change_log(id DESC);
 
--- 품질 평가(골든 질문셋) 실행 기록
 CREATE TABLE IF NOT EXISTS eval_run (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, user_id TEXT, eval_set TEXT,
   overrides TEXT, llm_mode TEXT, cases INTEGER, passed INTEGER,
   checks INTEGER, checks_ok INTEGER, avg_ms REAL, results TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_audit_user_ts ON audit_log(user_id, ts);
-
--- 업무 규칙: 관리자가 만들거나 고친 규칙 (배포 YAML 은 기본값, 같은 id 면 여기 것이 우선)
 CREATE TABLE IF NOT EXISTS rule_def (
   id TEXT PRIMARY KEY, body TEXT, deleted INTEGER DEFAULT 0,
   version INTEGER DEFAULT 1, changed_by TEXT, changed_at TEXT
 );
 
--- 규칙이 걸린 기록 (차단·경고·가림·덧붙임·판단)
 CREATE TABLE IF NOT EXISTS rule_hit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, request_id TEXT, user_id TEXT,
   workflow TEXT, rule_id TEXT, kind TEXT, stage TEXT, action TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rule_hit_ts ON rule_hit(ts);
 
--- ML 모델 버전 (관리자가 등록한 것. 기본 모델은 배포 YAML)
 CREATE TABLE IF NOT EXISTS ml_model (
   name TEXT PRIMARY KEY, body TEXT, created_by TEXT, created_at TEXT
 );
@@ -91,7 +98,6 @@ CREATE TABLE IF NOT EXISTS ml_version (
   PRIMARY KEY (name, version)
 );
 
--- 예측 호출 이력 (+ 나중에 들어온 실제값으로 정확도 추적)
 CREATE TABLE IF NOT EXISTS ml_prediction (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, user_id TEXT, request_id TEXT,
   model TEXT, version TEXT, features TEXT, output TEXT, prediction REAL,
@@ -99,7 +105,6 @@ CREATE TABLE IF NOT EXISTS ml_prediction (
 );
 CREATE INDEX IF NOT EXISTS idx_ml_pred ON ml_prediction(model, id DESC);
 
--- 중고장터 실제 결과 (학습 데이터). 업무 시스템이 글 등록·수정·판매완료·삭제 때 알려 준다
 CREATE TABLE IF NOT EXISTS listing_sample (
   item_id TEXT PRIMARY KEY, request_id TEXT, category TEXT, title TEXT,
   price INTEGER, sold INTEGER DEFAULT 0, sold_price INTEGER, deleted INTEGER DEFAULT 0,
@@ -108,26 +113,237 @@ CREATE TABLE IF NOT EXISTS listing_sample (
 CREATE INDEX IF NOT EXISTS idx_listing_req ON listing_sample(request_id);
 """
 
-# 이미 만들어진 DB 에 나중에 추가된 컬럼 (CREATE TABLE IF NOT EXISTS 로는 안 붙는다)
+# SQLite: 이미 만들어진 파일에 나중에 추가된 컬럼 (CREATE TABLE IF NOT EXISTS 로는 안 붙는다)
 _ADD_COLUMNS = {
     "ml_prediction": {"label": "TEXT", "actual_label": "TEXT"},
 }
 
+_T = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+_TS = "VARCHAR(40)"     # ISO 시각 문자열 (문자열 비교로 기간 검색)
+_UID = "VARCHAR(255)"
+SCHEMA_MYSQL = [
+    f"""CREATE TABLE IF NOT EXISTS audit_log (
+      request_id VARCHAR(64) NOT NULL PRIMARY KEY, ts {_TS}, user_id {_UID}, user_role VARCHAR(50),
+      session_id VARCHAR(255), workflow VARCHAR(100), question MEDIUMTEXT, answer MEDIUMTEXT,
+      kbs TEXT, citations MEDIUMTEXT, masked TEXT, steps MEDIUMTEXT,
+      prompt_versions TEXT, model VARCHAR(200), degraded TINYINT,
+      prompt_tokens INT DEFAULT 0, completion_tokens INT DEFAULT 0, llm_calls INT DEFAULT 0, latency_ms DOUBLE,
+      KEY idx_audit_ts (ts), KEY idx_audit_user_ts (user_id, ts)
+    ) {_T} COMMENT='AI 사용 이력'""",
+    f"""CREATE TABLE IF NOT EXISTS memory (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, session_id VARCHAR(255), user_id {_UID},
+      ts {_TS}, role VARCHAR(20), content MEDIUMTEXT, KEY idx_memory_session (session_id, id)
+    ) {_T} COMMENT='대화 메모리'""",
+    f"""CREATE TABLE IF NOT EXISTS feedback (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, request_id VARCHAR(64), ts {_TS},
+      user_id {_UID}, score INT, comment TEXT, KEY idx_feedback_req (request_id)
+    ) {_T} COMMENT='응답 평가'""",
+    f"""CREATE TABLE IF NOT EXISTS prompt_version (
+      name VARCHAR(100) NOT NULL, version VARCHAR(30) NOT NULL, `system` MEDIUMTEXT, `user` MEDIUMTEXT, note TEXT,
+      created_by {_UID}, created_at {_TS}, PRIMARY KEY (name, version)
+    ) {_T} COMMENT='관리자가 만든 프롬프트 버전'""",
+    f"""CREATE TABLE IF NOT EXISTS setting_override (
+      `key` VARCHAR(191) NOT NULL PRIMARY KEY, value TEXT, changed_by {_UID}, changed_at {_TS}
+    ) {_T} COMMENT='운영 중 바꾼 설정 (적용 버전 등)'""",
+    f"""CREATE TABLE IF NOT EXISTS change_log (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID},
+      kind VARCHAR(50), target VARCHAR(255), action VARCHAR(50), detail MEDIUMTEXT,
+      KEY idx_change_kind (kind, target)
+    ) {_T} COMMENT='관리자 변경 이력'""",
+    f"""CREATE TABLE IF NOT EXISTS eval_run (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID}, eval_set VARCHAR(100),
+      overrides TEXT, llm_mode VARCHAR(20), cases INT, passed INT, checks INT, checks_ok INT,
+      avg_ms DOUBLE, results LONGTEXT
+    ) {_T} COMMENT='품질 평가 실행 기록'""",
+    f"""CREATE TABLE IF NOT EXISTS rule_def (
+      id VARCHAR(64) NOT NULL PRIMARY KEY, body MEDIUMTEXT, deleted TINYINT DEFAULT 0,
+      version INT DEFAULT 1, changed_by {_UID}, changed_at {_TS}
+    ) {_T} COMMENT='관리자가 고친 업무 규칙'""",
+    f"""CREATE TABLE IF NOT EXISTS rule_hit (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, request_id VARCHAR(64), user_id {_UID},
+      workflow VARCHAR(100), rule_id VARCHAR(64), kind VARCHAR(20), stage VARCHAR(100), action VARCHAR(20),
+      KEY idx_rule_hit_ts (ts), KEY idx_rule_hit_req (request_id)
+    ) {_T} COMMENT='규칙 적중 기록'""",
+    f"""CREATE TABLE IF NOT EXISTS ml_model (
+      name VARCHAR(64) NOT NULL PRIMARY KEY, body MEDIUMTEXT, created_by {_UID}, created_at {_TS}
+    ) {_T} COMMENT='관리자가 등록한 ML 모델'""",
+    f"""CREATE TABLE IF NOT EXISTS ml_version (
+      name VARCHAR(64) NOT NULL, version VARCHAR(30) NOT NULL, body LONGTEXT, created_by {_UID}, created_at {_TS},
+      PRIMARY KEY (name, version)
+    ) {_T} COMMENT='ML 모델 버전 (학습 결과물 포함)'""",
+    f"""CREATE TABLE IF NOT EXISTS ml_prediction (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, ts {_TS}, user_id {_UID}, request_id VARCHAR(64),
+      model VARCHAR(64), version VARCHAR(30), features MEDIUMTEXT, output MEDIUMTEXT, prediction DOUBLE,
+      label VARCHAR(100), ok TINYINT, error TEXT, ms DOUBLE, actual DOUBLE, actual_at {_TS}, actual_label VARCHAR(100),
+      KEY idx_ml_pred (model, id), KEY idx_ml_pred_req (request_id, model)
+    ) {_T} COMMENT='예측 호출 이력 + 실제값'""",
+    f"""CREATE TABLE IF NOT EXISTS listing_sample (
+      item_id VARCHAR(64) NOT NULL PRIMARY KEY, request_id VARCHAR(64), category VARCHAR(20), title VARCHAR(255),
+      price INT, sold TINYINT DEFAULT 0, sold_price INT, deleted TINYINT DEFAULT 0,
+      source VARCHAR(20), created_at {_TS}, updated_at {_TS}, KEY idx_listing_req (request_id)
+    ) {_T} COMMENT='중고장터 실제 결과 (ML 학습 데이터)'""",
+]
 
-def conn() -> sqlite3.Connection:
+
+# --------------------------------------------------------------------------
+# MySQL / MariaDB 연결 (sqlite3 연결과 같은 모양으로 쓰게 감싼다)
+# --------------------------------------------------------------------------
+
+
+def _plain(v: Any) -> Any:
+    if isinstance(v, Decimal):  # SUM/AVG 결과 → 파이썬 숫자
+        return int(v) if v == v.to_integral_value() else float(v)
+    return v
+
+
+def _to_mysql(sql: str, has_params: bool) -> str:
+    s = sql.replace("INSERT OR REPLACE", "REPLACE")
+    s = re.sub(r"ON CONFLICT\s*\([^)]*\)\s*DO UPDATE SET", "ON DUPLICATE KEY UPDATE", s)
+    s = re.sub(r"\bexcluded\.(\w+)", r"VALUES(\1)", s)
+    if has_params:  # 값이 있을 때만 pymysql 이 % 를 해석한다
+        s = s.replace("%", "%%").replace("?", "%s")
+    return s
+
+
+class _Cur:
+    def __init__(self, cur) -> None:
+        self._c = cur
+        self.rowcount = cur.rowcount
+        self.lastrowid = cur.lastrowid
+
+    def fetchone(self) -> dict | None:
+        r = self._c.fetchone()
+        return None if r is None else {k: _plain(v) for k, v in r.items()}
+
+    def fetchall(self) -> list[dict]:
+        return [{k: _plain(v) for k, v in r.items()} for r in self._c.fetchall()]
+
+
+class _MySQL:
+    kind = "mysql"
+
+    def __init__(self, url: str, password: str) -> None:
+        import pymysql
+        from pymysql.constants import CLIENT
+
+        u = urlparse(url)
+        self._args = dict(
+            host=u.hostname or "localhost", port=u.port or 3306, user=unquote(u.username or ""),
+            password=unquote(u.password or "") or password, database=u.path.lstrip("/"),
+            charset="utf8mb4", autocommit=True, connect_timeout=5, read_timeout=30, write_timeout=30,
+            cursorclass=pymysql.cursors.DictCursor,
+            client_flag=CLIENT.FOUND_ROWS,  # UPDATE 의 rowcount 를 '바뀐 행'이 아니라 '맞은 행'으로
+        )
+        if not self._args["database"]:
+            raise RuntimeError("AICORE_DB_URL 에 스키마 이름이 없습니다 (예: mysql://aicore@host:3306/ai)")
+        self._pymysql = pymysql
+        self._c = pymysql.connect(**self._args)
+
+    def _alive(self):
+        self._c.ping(reconnect=True)  # 오래 놀다 끊긴 연결은 다시 붙는다
+        return self._c
+
+    def execute(self, sql: str, params: tuple | list = ()) -> _Cur:
+        cur = self._alive().cursor()
+        cur.execute(_to_mysql(sql, bool(params)), tuple(params) if params else None)
+        return _Cur(cur)
+
+    def executemany(self, sql: str, seq: list) -> _Cur:
+        cur = self._alive().cursor()
+        cur.executemany(_to_mysql(sql, True), seq)
+        return _Cur(cur)
+
+    def commit(self) -> None:  # autocommit
+        pass
+
+
+def backend() -> str:
+    return "mysql" if (settings.db_url or "").startswith(("mysql://", "mariadb://")) else "sqlite"
+
+
+def _open_sqlite(path: Path) -> sqlite3.Connection:
+    c = sqlite3.connect(path, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def conn() -> Any:
     global _conn
     if _conn is None:
-        settings.ensure_dirs()
-        _conn = sqlite3.connect(settings.db_path, check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.executescript(SCHEMA)
-        for table, cols in _ADD_COLUMNS.items():
-            have = {r["name"] for r in _conn.execute(f"PRAGMA table_info({table})")}
-            for col, typ in cols.items():
-                if col not in have:
-                    _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-        _conn.commit()
+        if backend() == "mysql":
+            c = _MySQL(settings.db_url.replace("mariadb://", "mysql://", 1), settings.db_password)
+            for ddl in SCHEMA_MYSQL:
+                c.execute(ddl)
+            _conn = c
+            if settings.db_migrate_from:
+                try:
+                    _auto_migrate(Path(settings.db_migrate_from))
+                except Exception:  # noqa: BLE001  이관 실패가 기동을 막지 않게 (로그로 알림)
+                    log.exception("SQLite → MySQL 자동 이관 실패")
+        else:
+            settings.ensure_dirs()
+            c = _open_sqlite(settings.db_path)
+            c.executescript(SCHEMA)
+            for table, cols in _ADD_COLUMNS.items():
+                have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                for col, typ in cols.items():
+                    if col not in have:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            c.commit()
+            _conn = c
     return _conn
+
+
+# --------------------------------------------------------------------------
+# SQLite → MySQL 이관
+# --------------------------------------------------------------------------
+
+
+def copy_from_sqlite(src: Path, batch: int = 500) -> dict[str, int]:
+    """SQLite 파일의 모든 테이블을 지금 DB(MySQL)로 복사한다. id 를 그대로 옮기고, 이미 있는 행은 건너뛴다(INSERT IGNORE)."""
+    if backend() != "mysql":
+        raise RuntimeError("대상 DB 가 MySQL 이 아닙니다 (AICORE_DB_URL 확인)")
+    s = _open_sqlite(src)
+    have_tables = {r[0] for r in s.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    out: dict[str, int] = {}
+    for t in TABLES:
+        if t not in have_tables:
+            continue
+        src_cols = [r["name"] for r in s.execute(f"PRAGMA table_info({t})")]
+        dst_cols = {r["COLUMN_NAME"] if "COLUMN_NAME" in r else r["column_name"] for r in _conn.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+            (t,)).fetchall()}
+        cols = [c for c in src_cols if c in dst_cols]
+        rows = [tuple(r[c] for c in cols) for r in s.execute(f"SELECT {', '.join(cols)} FROM {t}")]
+        col_sql = ", ".join(f"`{c}`" for c in cols)
+        marks = ", ".join("?" * len(cols))
+        for i in range(0, len(rows), batch):
+            _conn.executemany(f"INSERT IGNORE INTO {t} ({col_sql}) VALUES ({marks})", rows[i:i + batch])
+        out[t] = len(rows)
+    s.close()
+    return out
+
+
+def _auto_migrate(src: Path) -> None:
+    """MySQL 이 비어 있고 예전 SQLite 파일이 있으면 한 번 옮긴다 (AICORE_DB_MIGRATE_FROM)."""
+    if not src.is_file():
+        return
+    used = sum(int(_conn.execute(f"SELECT COUNT(*) AS n FROM {t}").fetchone()["n"])
+               for t in ("audit_log", "change_log", "listing_sample", "setting_override", "ml_version"))
+    if used:
+        return
+    n = copy_from_sqlite(src)
+    _conn.execute("INSERT INTO change_log (ts, user_id, kind, target, action, detail) VALUES (?,?,?,?,?,?)",
+                  (now(), "system", "ops", "db", "migrate", _j({"from": str(src), "rows": n})))
+    log.info("SQLite → MySQL 이관 완료: %s", n)
+
+
+def ping() -> dict[str, Any]:
+    try:
+        query("SELECT 1 AS ok")
+        return {"kind": backend(), "ok": True}
+    except Exception as e:  # noqa: BLE001
+        return {"kind": backend(), "ok": False, "error": type(e).__name__}
 
 
 def now() -> str:
@@ -400,21 +616,21 @@ def finetune_rows(min_score: int = 1, workflow: str | None = None, limit: int = 
 
 
 def get_override(key: str) -> str | None:
-    rows = query("SELECT value FROM setting_override WHERE key = ?", (key,))
+    rows = query("SELECT value FROM setting_override WHERE `key` = ?", (key,))
     return rows[0]["value"] if rows else None
 
 
 def overrides(prefix: str = "") -> list[dict[str, Any]]:
-    return query("SELECT * FROM setting_override WHERE key LIKE ? ORDER BY key", (prefix + "%",))
+    return query("SELECT * FROM setting_override WHERE `key` LIKE ? ORDER BY `key`", (prefix + "%",))
 
 
 def set_override(key: str, value: str | None, user_id: str) -> None:
     if value is None:
-        execute("DELETE FROM setting_override WHERE key = ?", (key,))
+        execute("DELETE FROM setting_override WHERE `key` = ?", (key,))
     else:
         execute(
-            """INSERT INTO setting_override (key, value, changed_by, changed_at) VALUES (?,?,?,?)
-               ON CONFLICT(key) DO UPDATE SET value=excluded.value, changed_by=excluded.changed_by,
+            """INSERT INTO setting_override (`key`, value, changed_by, changed_at) VALUES (?,?,?,?)
+               ON CONFLICT(`key`) DO UPDATE SET value=excluded.value, changed_by=excluded.changed_by,
                changed_at=excluded.changed_at""",
             (key, value, user_id, now()),
         )
@@ -448,7 +664,7 @@ def prompt_versions_db() -> list[dict[str, Any]]:
 
 def add_prompt_version(name: str, version: str, system: str, user: str, note: str, created_by: str) -> None:
     execute(
-        """INSERT INTO prompt_version (name, version, system, user, note, created_by, created_at)
+        """INSERT INTO prompt_version (name, version, `system`, `user`, note, created_by, created_at)
            VALUES (?,?,?,?,?,?,?)""",
         (name, version, system, user, note, created_by, now()),
     )

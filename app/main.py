@@ -434,7 +434,7 @@ async def readyz() -> JSONResponse:
         "rag": {"mode": settings.rag_mode, "knowledge_bases": kb,
                 "chunks": sum(kb.values()) if kb else None},
         "workflows": get_workflows().names(),
-        "db": settings.db_path.exists(),
+        "db": store.ping(),
     }
     return JSONResponse(body, status_code=200 if llm.get("ok") else 503)
 

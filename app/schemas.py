@@ -40,7 +40,7 @@ class HistoryMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
-    session_id: str = "default"
+    session_id: str = Field(default="default", max_length=200)
     workflow: str | None = None  # 비우면 기본 워크플로우
     variables: dict[str, Any] = Field(default_factory=dict)  # 호출 측이 넘기는 추가 입력
     # 대화 이력을 호출 측(브라우저 등)이 들고 있을 때 같이 보낸다. 주면 서버 메모리 대신 이것을 쓰고 저장도 하지 않는다
@@ -51,7 +51,7 @@ class RunRequest(BaseModel):
     """워크플로우 직접 실행용. inputs 키는 워크플로우 정의의 inputs 와 맞춘다."""
 
     inputs: dict[str, Any] = Field(default_factory=dict)
-    session_id: str = "default"
+    session_id: str = Field(default="default", max_length=200)
 
 
 class ChatResponse(BaseModel):

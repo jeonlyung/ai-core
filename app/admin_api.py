@@ -575,6 +575,7 @@ def ml_model_metrics(name: str, user: Admin) -> list[dict]:
 def security_status(user: Admin) -> dict:
     """보안 설정 상태 (값 자체가 아니라 켜졌는지만 보여 준다)."""
     return {
+        "db": store.ping(),
         "auth_mode": settings.auth_mode,
         "jwt": {"hs_key": bool(settings.jwt_secret), "public_key": bool(settings.jwt_public_key),
                 "issuer": settings.jwt_issuer or None, "audience": settings.jwt_audience or None,

@@ -22,3 +22,9 @@ os.environ.update({
 
 # 테스트는 저장소의 var/aicore.sqlite 가 아니라 매번 새 임시 DB 를 쓴다 (관리자 변경이 개발 DB 에 남지 않게)
 os.environ["AICORE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="aicore-test-"), "aicore.sqlite")
+os.environ["AICORE_DB_URL"] = ""
+# MySQL/MariaDB 로도 같은 테스트를 돌리고 싶을 때 (비어 있는 시험용 스키마를 줄 것):
+#   AICORE_TEST_DB_URL=mysql://user@127.0.0.1:3306/ai_test AICORE_TEST_DB_PASSWORD=... pytest
+if os.environ.get("AICORE_TEST_DB_URL"):
+    os.environ["AICORE_DB_URL"] = os.environ["AICORE_TEST_DB_URL"]
+    os.environ["AICORE_DB_PASSWORD"] = os.environ.get("AICORE_TEST_DB_PASSWORD", "")

@@ -122,7 +122,13 @@ class Settings(BaseSettings):
     prompts_dir: Path = ROOT / "app" / "prompts"
     workflows_dir: Path = ROOT / "app" / "workflows"
     users_file: Path = ROOT / "data" / "users.yaml"
-    db_path: Path = ROOT / "var" / "aicore.sqlite"
+    db_path: Path = ROOT / "var" / "aicore.sqlite"   # db_url 이 비어 있을 때 쓰는 SQLite 파일
+
+    # 운영 DB. 비우면 SQLite. 예) mysql://aicore@host.lima.internal:3306/ai (MariaDB 도 같음)
+    db_url: str = ""
+    db_password: str = ""             # 비밀값 → value.env / k8s Secret
+    # MySQL 로 바꿀 때 예전 SQLite 파일 경로를 주면, MySQL 이 비어 있을 때 한 번 자동으로 옮긴다
+    db_migrate_from: str = ""
 
     def model_for(self, purpose: str) -> str:
         return {
