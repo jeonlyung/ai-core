@@ -173,14 +173,14 @@ def test_listing_events_permission_and_masking():
                        headers=VIEWER).status_code == 403
     client.post("/v1/market/listings/events", headers=SERVICE, json={
         "event": "posted", "item_id": "pii-1", "category": "TOY", "title": "공 장난감 010-1234-5678 연락", "price": 3000})
-    row = store.query("SELECT title FROM listing_sample WHERE item_id = 'pii-1'")[0]
+    row = store.query("SELECT TITLE AS title FROM TB_AI_MKT_SAMPLE_F WHERE ITEM_ID = 'pii-1'")[0]
     assert "1234-5678" not in row["title"]
     client.post("/v1/market/listings/events", json={"event": "deleted", "item_id": "pii-1"}, headers=SERVICE)
     assert all(s["item_id"] != "pii-1" for s in store.listing_samples())
 
 
 def test_training_needs_enough_data():
-    store.execute("DELETE FROM listing_sample")
+    store.execute("DELETE FROM TB_AI_MKT_SAMPLE_F")
     r = client.post("/admin/api/ml/models/listing_price/train", headers=ADMIN)
     assert r.status_code == 400 and "부족" in r.json()["detail"]
 
@@ -354,9 +354,9 @@ def test_encryption_at_rest(encrypted):
     assert crypto.enabled()
     b = client.post("/v1/chat", json={"question": "연차 규정 enc-marker-7", "session_id": "enc"},
                     headers=VIEWER).json()
-    raw = store.query("SELECT question, answer FROM audit_log WHERE request_id = ?", (b["request_id"],))[0]
+    raw = store.query("SELECT QSTN_CNTS AS question, ANS_CNTS AS answer FROM TB_AI_USE_H WHERE REQ_ID = ?", (b["request_id"],))[0]
     assert raw["question"].startswith("enc1:") and "enc-marker-7" not in raw["question"]
-    mem = store.query("SELECT content FROM memory WHERE session_id = 'enc'")
+    mem = store.query("SELECT CNTS AS content FROM TB_AI_MEMORY_F WHERE SESS_ID = 'enc'")
     assert all(m["content"].startswith("enc1:") for m in mem)
     # 관리자 화면에서는 풀어서 보이고, 검색어로도 찾을 수 있다
     j = client.get("/admin/api/logs?q=enc-marker-7", headers=ADMIN).json()
@@ -399,8 +399,8 @@ def test_daily_token_quota(monkeypatch):
 
 
 def test_retention_purge():
-    store.execute("INSERT INTO audit_log (request_id, ts, user_id, workflow, question, answer, degraded, latency_ms) "
-                  "VALUES ('old-1', '2000-01-01T00:00:00+09:00', 'U1', 'rag_qa', 'q', 'a', 0, 1)")
+    store.execute("INSERT INTO TB_AI_USE_H (REQ_ID, FST_REG_DTM, USR_ID, WF_NM, QSTN_CNTS, ANS_CNTS, DEGRADED_YN, LATENCY_MS) "
+                  "VALUES ('old-1', '2000-01-01 00:00:00', 'U1', 'rag_qa', 'q', 'a', 'N', 1)")
     out = client.post("/admin/api/security/purge", headers=ADMIN).json()
     assert out["deleted"]["audit"] >= 1
     assert client.get("/admin/api/logs/old-1", headers=ADMIN).status_code == 404
