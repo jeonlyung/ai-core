@@ -179,3 +179,62 @@ def test_log_date_filters():
     assert client.get("/admin/api/logs.csv?until=2026-13-45", headers=ADMIN).status_code == 422
     assert client.get("/admin/api/quality?since=abc", headers=ADMIN).status_code == 422
     assert client.get(f"/admin/api/quality?since={d0}", headers=ADMIN).status_code == 200
+
+
+# --------------------------------------------------------------------------
+# 손으로 값이 망가져도 재색인(설정 다시읽기)이 멈추지 않는다
+# --------------------------------------------------------------------------
+
+
+def _versions(name: str) -> list[str]:
+    return [v["version"] for m in client.get("/admin/api/ml/models", headers=ADMIN).json()
+            if m["name"] == name for v in m["versions"]]
+
+
+def test_reload_survives_a_hand_edited_row():
+    """DBeaver 에서 JSON 칸을 '₩' 한 글자로 바꿔 저장한 사고: 그 행만 건너뛰고 나머지는 그대로여야 한다."""
+    ok = client.post("/admin/api/ml/models/listing_category/versions", headers=ADMIN,
+                     json={"version": "keep-1", "kind": "http", "endpoint": "http://localhost:9/x"})
+    assert ok.status_code == 200, ok.text
+    store.execute("INSERT INTO TB_AI_ML_VER_M (MODEL_NM, MODEL_VER, BODY_JSON, FST_REG_ID) "
+                  "VALUES ('listing_category', 'bad-1', '₩', 'test')")
+    store.execute("INSERT INTO TB_AI_RULE_M (RULE_ID, BODY_JSON, RULE_VER, USE_YN, FST_REG_ID, LST_CHG_ID) "
+                  "VALUES ('BAD-RULE', '₩', 1, 'Y', 'test', 'test')")
+    try:
+        r = client.post("/admin/api/reload", headers=ADMIN)
+        assert r.status_code == 200, r.text
+        assert "keep-1" in _versions("listing_category") and "bad-1" not in _versions("listing_category")
+        rules = client.get("/admin/api/rules", headers=ADMIN)
+        assert rules.status_code == 200 and "BAD-RULE" not in [x["id"] for x in rules.json()["rules"]]
+        assert client.get("/admin/api/rules/G-INJ-01", headers=ADMIN).status_code == 200   # 기본 규칙은 그대로
+    finally:
+        store.execute("DELETE FROM TB_AI_ML_VER_M WHERE MODEL_VER IN ('bad-1', 'keep-1')")
+        store.execute("DELETE FROM TB_AI_RULE_M WHERE RULE_ID = 'BAD-RULE'")
+        client.post("/admin/api/reload", headers=ADMIN)
+
+
+def test_failed_reload_keeps_the_current_state(monkeypatch):
+    """다시 읽다가 실패해도 목록이 반쯤 비지 않고 지금 상태가 그대로 남는다."""
+    from app.ml import get_ml
+    from app.rules import get_rules
+
+    assert client.post("/admin/api/ml/models/listing_category/versions", headers=ADMIN,
+                       json={"version": "keep-2", "kind": "http", "endpoint": "http://localhost:9/x"}).status_code == 200
+    ml_before = {n: sorted(m["versions"]) for n, m in get_ml().models.items()}
+    rules_before = list(get_rules().rules)
+    assert "keep-2" in ml_before["listing_category"] and rules_before
+
+    def boom():
+        raise RuntimeError("DB 연결 끊김")
+
+    monkeypatch.setattr(store, "ml_versions_db", boom)
+    monkeypatch.setattr(store, "rule_defs_db", boom)
+    with pytest.raises(RuntimeError):
+        get_ml().reload()
+    with pytest.raises(RuntimeError):
+        get_rules().reload()
+    assert {n: sorted(m["versions"]) for n, m in get_ml().models.items()} == ml_before
+    assert list(get_rules().rules) == rules_before
+    monkeypatch.undo()
+    store.execute("DELETE FROM TB_AI_ML_VER_M WHERE MODEL_VER = 'keep-2'")
+    get_ml().reload()

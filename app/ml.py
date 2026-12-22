@@ -91,30 +91,32 @@ class Registry:
         self.reload()
 
     def reload(self) -> None:
+        # 새 목록을 따로 다 만든 뒤 마지막에 한 번에 바꾼다 (중간에 실패해도 지금 목록이 그대로 남도록)
         raw = yaml.safe_load(MODELS_FILE.read_text(encoding="utf-8")) if MODELS_FILE.is_file() else {}
-        self.models: dict[str, dict] = {}
+        models: dict[str, dict] = {}
         for name, m in (raw.get("models") or {}).items():
             body = _check_model_body(m)
             body["versions"] = {v: {**_check_version_body(vb), "source": "base"}
                                 for v, vb in (m.get("versions") or {}).items()}
             body["default_active"] = m.get("active") or next(iter(body["versions"]), None)
             body["source"] = "base"
-            self.models[name] = body
+            models[name] = body
         for row in store.ml_models_db():
-            if row["name"] in self.models:
+            if row["name"] in models:
                 continue
             try:
                 body = _check_model_body(row["body"])
             except MLError:
                 continue
             body.update(versions={}, default_active=None, source="admin")
-            self.models[row["name"]] = body
+            models[row["name"]] = body
         for row in store.ml_versions_db():
-            m = self.models.get(row["name"])
+            m = models.get(row["name"])
             if m is None or row["version"] in m["versions"]:
                 continue
             m["versions"][row["version"]] = {**row["body"], "source": "trained" if row["body"].get("kind") == "trained"
                                              else "admin", "created_by": row["created_by"], "created_at": row["created_at"]}
+        self.models = models
 
     def names(self) -> list[str]:
         return sorted(self.models)

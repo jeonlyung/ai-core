@@ -117,22 +117,23 @@ class RuleBook:
         self.reload()
 
     def reload(self) -> None:
-        self.base: dict[str, dict] = {}
-        self.rulesets: dict[str, dict] = {}
+        # 새 상태를 지역 변수에 다 만든 뒤 마지막에 한 번에 바꾼다 (중간에 실패해도 지금 규칙이 그대로 남도록)
+        base: dict[str, dict] = {}
+        rulesets: dict[str, dict] = {}
         d = settings.rules_dir
         for p in sorted(d.glob("*.yaml")) if d.is_dir() else []:
             raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             for name, rs in (raw.get("rulesets") or {}).items():
-                self.rulesets[name] = {"description": rs.get("description", ""),
-                                       "default": rs.get("default", "")}
+                rulesets[name] = {"description": rs.get("description", ""),
+                                  "default": rs.get("default", "")}
             for r in raw.get("rules") or []:
                 v = validate(r)
-                self.base[v["id"]] = v
-        self.db = {row["id"]: row for row in store.rule_defs_db()}
+                base[v["id"]] = v
+        db = {row["id"]: row for row in store.rule_defs_db()}
         merged: dict[str, dict] = {}
-        for rid, r in self.base.items():
+        for rid, r in base.items():
             merged[rid] = {**r, "_source": "base", "_version": 0}
-        for rid, row in self.db.items():
+        for rid, row in db.items():
             if row["deleted"]:
                 merged.pop(rid, None)
                 continue
@@ -140,14 +141,15 @@ class RuleBook:
                 v = validate(row["body"])
             except RuleError:
                 continue  # 손상된 행은 건너뛴다 (배포 기본값 유지)
-            merged[rid] = {**v, "_source": "modified" if rid in self.base else "admin",
+            merged[rid] = {**v, "_source": "modified" if rid in base else "admin",
                            "_version": row["version"], "_changed_by": row["changed_by"],
                            "_changed_at": row["changed_at"]}
-        self.rules = dict(sorted(merged.items(), key=lambda kv: (kv[1]["priority"], kv[0])))
-        self._compiled: dict[str, re.Pattern[str] | None] = {
+        rules = dict(sorted(merged.items(), key=lambda kv: (kv[1]["priority"], kv[0])))
+        compiled: dict[str, re.Pattern[str] | None] = {
             rid: (re.compile(r["match"]["regex"], re.I) if r["kind"] == "guard" and r["match"]["regex"] else None)
-            for rid, r in self.rules.items()
+            for rid, r in rules.items()
         }
+        self.base, self.rulesets, self.db, self.rules, self._compiled = base, rulesets, db, rules, compiled
 
     # ---- 조회 ----------------------------------------------------------
 
