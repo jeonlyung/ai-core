@@ -232,6 +232,23 @@ def _j(v: Any) -> str:
     return json.dumps(v, ensure_ascii=False, default=str)
 
 
+_BAD = object()
+
+
+def _loads(v: Any, default: Any, what: str = "") -> Any:
+    """DB 에 든 JSON 글을 읽는다. 비어 있으면 default, 깨져 있으면 _BAD (호출한 쪽이 그 행을 건너뛴다).
+
+    DBeaver 등에서 값이 손으로 바뀌어도, 그 행 하나 때문에 목록 전체나 서버가 멈추지 않게 한다.
+    """
+    if v is None or v == "":
+        return default
+    try:
+        return json.loads(v)
+    except (TypeError, ValueError):
+        log.warning("DB 값이 올바른 JSON 이 아니라 건너뜁니다: %s", what or "(알 수 없음)")
+        return _BAD
+
+
 # --------------------------------------------------------------------------
 # 예전 테이블(audit_log 등) → 표준 이름 테이블 이관
 # --------------------------------------------------------------------------
@@ -457,6 +474,21 @@ def feedback_summary() -> dict[str, int]:
 _JSON_COLS = ("kbs", "citations", "masked", "steps", "prompt_versions")
 
 
+def _none_if_bad(v: Any, fallback: Any) -> Any:
+    return fallback if v is _BAD else v
+
+
+def _parsed_rows(rows: list[dict[str, Any]], label) -> list[dict[str, Any]]:
+    """body 컬럼을 JSON 으로 풀고, 풀 수 없는 행은 경고만 남기고 뺀다."""
+    out = []
+    for r in rows:
+        body = _loads(r["body"], {}, label(r))
+        if body is not _BAD:
+            r["body"] = body
+            out.append(r)
+    return out
+
+
 def _decode(r: dict[str, Any]) -> dict[str, Any]:
     for k in _JSON_COLS:
         if k in r:
@@ -678,7 +710,7 @@ def add_eval_run(row: dict[str, Any]) -> int:
 def eval_runs(limit: int = 30) -> list[dict[str, Any]]:
     rows = query(f"SELECT {_sel(T_EVAL, skip=('results',))} FROM {T_EVAL} ORDER BY EVAL_ID DESC LIMIT ?", (limit,))
     for r in rows:
-        r["overrides"] = json.loads(r["overrides"] or "{}")
+        r["overrides"] = _none_if_bad(_loads(r["overrides"], {}, f"평가 #{r['id']} overrides"), {})
     return rows
 
 
@@ -687,8 +719,8 @@ def eval_run_detail(run_id: int) -> dict[str, Any] | None:
     if not rows:
         return None
     r = rows[0]
-    r["overrides"] = json.loads(r["overrides"] or "{}")
-    r["results"] = json.loads(r["results"] or "[]")
+    r["overrides"] = _none_if_bad(_loads(r["overrides"], {}, f"평가 #{run_id} overrides"), {})
+    r["results"] = _none_if_bad(_loads(r["results"], [], f"평가 #{run_id} results"), [])
     return r
 
 
@@ -699,9 +731,7 @@ def eval_run_detail(run_id: int) -> dict[str, Any] | None:
 
 def rule_defs_db() -> list[dict[str, Any]]:
     rows = query(f"SELECT {_sel(T_RULE)} FROM {T_RULE} ORDER BY RULE_ID")
-    for r in rows:
-        r["body"] = json.loads(r["body"] or "{}")
-    return rows
+    return _parsed_rows(rows, lambda r: f"규칙 {r['id']}")
 
 
 def save_rule_def(rule_id: str, body: dict | None, user_id: str, deleted: bool = False) -> int:
@@ -761,9 +791,7 @@ def recent_rule_hits(limit: int = 100, rule_id: str | None = None) -> list[dict[
 
 def ml_models_db() -> list[dict[str, Any]]:
     rows = query(f"SELECT {_sel(T_MLM)} FROM {T_MLM} ORDER BY MODEL_NM")
-    for r in rows:
-        r["body"] = json.loads(r["body"] or "{}")
-    return rows
+    return _parsed_rows(rows, lambda r: f"ML 모델 {r['name']}")
 
 
 def add_ml_model(name: str, body: dict, user_id: str) -> None:
@@ -773,9 +801,7 @@ def add_ml_model(name: str, body: dict, user_id: str) -> None:
 
 def ml_versions_db() -> list[dict[str, Any]]:
     rows = query(f"SELECT {_sel(T_MLV)} FROM {T_MLV} ORDER BY MODEL_NM, FST_REG_DTM, MODEL_VER")
-    for r in rows:
-        r["body"] = json.loads(r["body"] or "{}")
-    return rows
+    return _parsed_rows(rows, lambda r: f"ML 버전 {r['name']}/{r['version']}")
 
 
 def add_ml_version(name: str, version: str, body: dict, user_id: str) -> None:
@@ -829,7 +855,7 @@ def predictions(model: str | None = None, limit: int = 100) -> list[dict[str, An
             r["features"] = json.loads(crypto.dec(r["features"]) or "{}")
         except Exception:  # noqa: BLE001
             r["features"] = {}
-        r["output"] = json.loads(r["output"] or "null")
+        r["output"] = _none_if_bad(_loads(r["output"], None, f"예측 #{r['id']} output"), None)
     return rows
 
 
