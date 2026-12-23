@@ -16,6 +16,27 @@ spec:
     metadata:
       labels: { app: ai-core }
     spec:
+      # 외부 HTTPS(예: 외부 GPU 서버)를 회사망에서 부를 때 회사 인증서가 없으면 CERTIFICATE_VERIFY_FAILED 가 난다.
+      # ollama.yaml 과 같은 방식: 공인 인증서(certifi) + (있으면) ConfigMap corp-ca 를 합쳐 SSL_CERT_FILE 로 쓴다.
+      initContainers:
+        - name: build-ca-bundle
+          image: ghcr.io/jeonlyung/ai-core:v0.7.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              cat "$(python -c 'import certifi; print(certifi.where())')" > /merged-ca/ca-bundle.pem
+              for f in /corp-ca/*.pem; do
+                [ -f "$f" ] && { echo >> /merged-ca/ca-bundle.pem; cat "$f" >> /merged-ca/ca-bundle.pem; }
+              done
+              echo "합친 인증서 수: $(grep -c 'BEGIN CERTIFICATE' /merged-ca/ca-bundle.pem)"
+          volumeMounts:
+            - name: merged-ca
+              mountPath: /merged-ca
+            - name: corp-ca
+              mountPath: /corp-ca
+              readOnly: true
       containers:
         - name: ai-core
           image: ghcr.io/jeonlyung/ai-core:v0.7.1
@@ -25,6 +46,13 @@ spec:
           envFrom:
             - configMapRef: { name: ai-core-config }
             - secretRef:    { name: ai-core-secret }
+          env:
+            - name: SSL_CERT_FILE
+              value: /merged-ca/ca-bundle.pem
+          volumeMounts:
+            - name: merged-ca
+              mountPath: /merged-ca
+              readOnly: true
           readinessProbe:
             httpGet: { path: /healthz, port: 8010 }
             initialDelaySeconds: 3
@@ -36,6 +64,13 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 512Mi }
+      volumes:
+        - name: merged-ca
+          emptyDir: {}
+        - name: corp-ca
+          configMap:
+            name: corp-ca
+            optional: true
 ---
 apiVersion: v1
 kind: Service
