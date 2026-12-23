@@ -62,7 +62,8 @@ def test_only_permitted_accounts_run_chatbot():
 def test_all_docs_have_front_matter():
     chunks = rag.load_documents(DOCS)
     assert {c.doc_id for c in chunks} >= {"FAQ-001", "FAQ-002", "FAQ-003", "FAQ-004", "FAQ-005", "PET-001"}
-    assert all(c.kb == "kb_dangdang" for c in chunks)
+    # 머리말(kb)이 빠지면 kb_public 으로 떨어진다. 챗봇 문서는 kb_dangdang, 설계서 작성 표준(DSN-)은 kb_design
+    assert all(c.kb == ("kb_design" if c.doc_id.startswith("DSN-") else "kb_dangdang") for c in chunks)
 
 
 def test_pet_question_always_answers(dangdang_docs):

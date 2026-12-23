@@ -147,6 +147,32 @@ async def test_parallel_step_runs_children():
 
 
 @pytest.mark.asyncio
+async def test_design_doc_limits_search_kb_and_raises_max_tokens(monkeypatch):
+    """설계서: 검색은 kb_design 만, 긴 글이라 단계의 max_tokens 가 모델 호출까지 전달된다."""
+    eng = Engine(ctx())
+    seen = {}
+    orig = eng.llm.chat
+
+    async def spy(msgs, **kw):
+        seen.update(kw)
+        return await orig(msgs, **kw)
+
+    monkeypatch.setattr(eng.llm, "chat", spy)
+    res = await eng.run(get_workflows().get("design_doc"), {"question": "회원 가입 화면과 회원 테이블이 필요하다"})
+    assert seen["max_tokens"] == 6000
+    assert all(c.kb == "kb_design" for c in res.citations)
+    assert res.outputs["search"]["hits"] is not None and res.answer
+
+
+@pytest.mark.asyncio
+async def test_step_kbs_never_widens_user_scope():
+    """단계의 kbs 는 좁히기만 한다: 권한 없는 사용자가 kb_design 을 지정해도 검색되지 않는다."""
+    wf = get_workflows().get("design_doc")
+    res = await Engine(ctx("viewer-token")).run(wf, {"question": "화면 설계"})
+    assert res.outputs["search"]["count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_agent_workflow_records_tool_calls():
     wf = get_workflows().get("agent_qa")
     res = await Engine(ctx()).run(wf, {"question": "보안 사고 신고 기한"})
