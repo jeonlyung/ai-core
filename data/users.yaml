@@ -58,4 +58,4 @@ users:
     token_env: AI_CORE_API_KEY   # 댕댕이월드(Spring)와 같은 value.env 값을 같이 쓴다
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
-all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang]
+all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang, kb_design]   # 새 지식베이스를 만들면 여기에도 넣어야 관리자(*)가 본다

@@ -148,3 +148,15 @@ def test_train_pair_lifecycle_and_export_only_approved():
             assert client.delete(f"/admin/api/train/pairs/{p}", headers=ADMIN).status_code == 200
     assert client.get(f"/admin/api/train/pairs/{pid}", headers=ADMIN).status_code == 404
     assert client.put(f"/admin/api/train/pairs/{pid}", json={"status": "DRAFT"}, headers=ADMIN).status_code == 404
+
+
+def test_admin_star_covers_kb_design():
+    """관리자(*)는 all_kbs 로 풀린다. 설계 문서 KB 가 빠지면 관리자 콘솔의 'AI 초안 만들기'가 참고 문서 없이 돈다."""
+    client.put("/admin/api/kb/docs/DSN-T09", json={"kb": "kb_design", "title": "t", "content": "## 화면\n공지사항 목록 화면 표준\n"},
+               headers=ADMIN)
+    try:
+        res = client.post("/v1/workflows/design_doc/run", json={"inputs": {"question": "공지사항 목록 화면"}},
+                          headers=ADMIN).json()
+        assert any(c["doc_id"] == "DSN-T09" for c in res["citations"])
+    finally:
+        client.delete("/admin/api/kb/docs/DSN-T09", headers=ADMIN)
