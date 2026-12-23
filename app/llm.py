@@ -128,6 +128,7 @@ class LLMClient:
         purpose: str = "answer",
         model: str | None = None,
         temperature: float = 0.2,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
         model = model or routing.model_for(purpose)
         if settings.llm_mode == "mock":
@@ -138,7 +139,7 @@ class LLMClient:
         if not self.breaker.allow():
             raise LLMError("서킷 브레이커 열림 - LLM 호출을 일시 차단 중")
         try:
-            async for piece in self._post_stream(messages, model, temperature):
+            async for piece in self._post_stream(messages, model, temperature, max_tokens):
                 yield piece
             self.breaker.record(True)
         except Exception as e:  # noqa: BLE001
@@ -194,6 +195,17 @@ class LLMClient:
     # ------------------------------------------------------------------
 
     async def _post(self, messages, model, temperature, max_tokens) -> LLMResult:
+        if max_tokens and max_tokens > settings.llm_max_tokens:
+            # 긴 글(설계서 등)은 다 쓰는 데 100초를 넘기기도 한다. 한 번에 받으면 그동안 오가는 데이터가 없어
+            # 앞단 프록시(RunPod/Cloudflare 약 100초)가 524 로 끊는다. 스트리밍으로 받아 모은다.
+            usage: dict = {}
+            parts = [p async for p in self._post_stream(messages, model, temperature, max_tokens, usage)]
+            text = "".join(parts).strip()
+            return LLMResult(
+                text=text, model=usage.get("model", model),
+                prompt_tokens=int(usage.get("prompt_tokens", 0) or _approx(messages)),
+                completion_tokens=int(usage.get("completion_tokens", 0) or _approx_text(text)),
+            )
         payload = {
             "model": model, "messages": messages, "temperature": temperature,
             "max_tokens": max_tokens or settings.llm_max_tokens,
@@ -210,11 +222,15 @@ class LLMClient:
             completion_tokens=int(usage.get("completion_tokens", 0)),
         )
 
-    async def _post_stream(self, messages, model, temperature) -> AsyncIterator[str]:
+    async def _post_stream(self, messages, model, temperature, max_tokens=None,
+                           usage: dict | None = None) -> AsyncIterator[str]:
+        """usage 를 주면 마지막 청크의 토큰 수와 모델명을 채운다 (서버가 include_usage 를 지원할 때)."""
         payload = {
             "model": model, "messages": messages, "temperature": temperature,
-            "max_tokens": settings.llm_max_tokens, "stream": True,
+            "max_tokens": max_tokens or settings.llm_max_tokens, "stream": True,
         }
+        if usage is not None:
+            payload["stream_options"] = {"include_usage": True}
         async with httpx.AsyncClient(timeout=settings.llm_timeout) as cli:
             async with cli.stream(
                 "POST", f"{_base()}/chat/completions", json=payload, headers=_headers()
@@ -227,7 +243,10 @@ class LLMClient:
                     if data == "[DONE]":
                         return
                     try:
-                        delta = json.loads(data)["choices"][0]["delta"]
+                        chunk = json.loads(data)
+                        if usage is not None and chunk.get("usage"):  # 마지막 청크: choices 가 비어 있다
+                            usage.update(chunk["usage"], model=chunk.get("model", model))
+                        delta = chunk["choices"][0]["delta"]
                     except Exception:  # noqa: BLE001
                         continue
                     if content := delta.get("content"):

@@ -173,3 +173,23 @@ def test_account_without_token_env_cannot_login(monkeypatch):
         monkeypatch.undo()
         security._all_users.cache_clear()
         security._user_table.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_long_output_is_received_by_streaming(monkeypatch):
+    """출력 한도가 기본값보다 크면 스트리밍으로 받아 모은다 (프록시 100초 끊김 방지). 짧은 호출은 그대로."""
+    from app.config import settings
+    from app.llm import LLMClient
+
+    calls = []
+
+    async def fake_stream(self, messages, model, temperature, max_tokens=None, usage=None):
+        calls.append(max_tokens)
+        if usage is not None:
+            usage.update(prompt_tokens=11, completion_tokens=3, model="m")
+        for p in ["설계", "서 ", "초안"]:
+            yield p
+
+    monkeypatch.setattr(LLMClient, "_post_stream", fake_stream)
+    res = await LLMClient()._post([{"role": "user", "content": "x"}], "m", 0.2, settings.llm_max_tokens + 1)
+    assert res.text == "설계서 초안" and res.completion_tokens == 3 and calls

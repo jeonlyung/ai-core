@@ -24,7 +24,7 @@ import json
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -268,8 +268,12 @@ class Engine:
     async def _retrieve(self, raw: dict, scope: dict, res: RunResult) -> dict:
         query = _stringify(resolve(raw.get("query", "${inputs.question}"), scope))
         top_k = resolve(raw.get("top_k", settings.max_context_chunks), scope)
+        ctx = self.ctx
+        if raw.get("kbs"):  # 이 단계만 특정 지식베이스로 좁힌다. 사용자 권한보다 넓어지지는 않는다
+            want = list(raw["kbs"])
+            ctx = replace(ctx, kbs=want if "*" in ctx.kbs else [k for k in ctx.kbs if k in want])
         r = await tools_mod.call_tool(
-            self.ctx, "search_documents", {"query": query, "top_k": int(top_k or 6)}
+            ctx, "search_documents", {"query": query, "top_k": int(top_k or 6)}
         )
         if not r.ok:
             raise RuntimeError(r.error)
@@ -296,10 +300,14 @@ class Engine:
         if raw.get("use_history") and self._history:
             msgs = [msgs[0], *self._history, msgs[1]]
 
+        # 설계서처럼 긴 글은 단계에서 max_tokens 를 키운다 (없으면 설정값 llm_max_tokens)
+        max_tokens = int(raw["max_tokens"]) if raw.get("max_tokens") else None
+        temperature = float(raw.get("temperature", 0.2))
         if want_stream:
             buf: list[str] = []
             try:
-                async for piece in self.llm.stream(msgs, purpose=purpose, model=raw.get("model")):
+                async for piece in self.llm.stream(msgs, purpose=purpose, model=raw.get("model"),
+                                                   temperature=temperature, max_tokens=max_tokens):
                     buf.append(piece)
                     await _emit(emit, {"type": "token", "text": piece})
                 text = "".join(buf)
@@ -310,7 +318,7 @@ class Engine:
 
         try:
             out = await self.llm.chat(msgs, purpose=purpose, model=raw.get("model"),
-                                      temperature=float(raw.get("temperature", 0.2)))
+                                      temperature=temperature, max_tokens=max_tokens)
         except LLMError as e:
             return self._llm_fallback(raw, scope, res, str(e), emit)
         res.usage.llm_calls += 1
