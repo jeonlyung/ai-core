@@ -186,7 +186,8 @@ class LLMClient:
         except Exception as e:  # noqa: BLE001
             ids, ok, err = [], False, str(e)
         return {
-            "mode": settings.llm_mode, "ok": ok, "models": ids, "error": err,
+            "mode": settings.llm_mode, "target": settings.llm_target, "base_url": settings.llm_base_url,
+            "ok": ok, "models": ids, "error": err,
             "breaker_open": self.breaker.open,
             "routing": {r["purpose"]: r["effective"] or None for r in routing.routes()},
             **self.stats,

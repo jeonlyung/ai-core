@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import dotenv_values
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,6 +54,14 @@ class Settings(BaseSettings):
     model_fallback: str = ""  # 비면 주 모델 실패 시 이 모델로 한 번 더
     # 이미지를 읽는 모델 (판매글 초안 등). Gemma 3 · Qwen2.5-VL 처럼 이미지 입력을 받는 모델 id
     model_vision: str = "google/gemma-3-27b-it"
+    # 접속 대상 스위치: Y = 외부 GPU 서버, N = 로컬(Ollama). 비우면 위 llm_base_url·model_* 를 그대로 쓴다.
+    # 정하면 아래 짝의 주소·모델로 llm_base_url 과 model_answer/classify/summarize/vision 을 한꺼번에 덮는다.
+    # (관리자 콘솔 '모델' 화면에서 용도별로 따로 지정한 값은 이보다 우선한다)
+    gpu_yn: str = ""
+    gpu_llm_base_url: str = ""
+    gpu_model: str = ""
+    local_llm_base_url: str = "http://ollama:11434/v1"
+    local_model: str = "gemma3:4b"
     # 서킷 브레이커: 연속 실패가 쌓이면 일정 시간 호출을 끊고 폴백 응답
     breaker_threshold: int = 5
     breaker_reset_sec: float = 30.0
@@ -126,6 +135,28 @@ class Settings(BaseSettings):
     # 기본값은 이 Mac 의 MariaDB 스키마 ai (k8s 의 ai-core 와 같은 데이터). 비밀번호는 value.env / k8s Secret
     db_url: str = "mysql://aicore@127.0.0.1:3306/ai"
     db_password: str = ""
+
+    @model_validator(mode="after")
+    def _apply_target(self) -> "Settings":
+        """AICORE_GPU_YN 하나로 접속 대상(주소 + 모델 4개)을 고른다."""
+        yn = self.gpu_yn.strip().upper()
+        if not yn:
+            return self
+        if yn not in ("Y", "N"):
+            raise ValueError(f"AICORE_GPU_YN 은 Y 또는 N 이어야 합니다 (지금: {self.gpu_yn!r})")
+        url, model = ((self.gpu_llm_base_url, self.gpu_model) if yn == "Y"
+                      else (self.local_llm_base_url, self.local_model))
+        if not url or not model:
+            side = "GPU(AICORE_GPU_LLM_BASE_URL·AICORE_GPU_MODEL)" if yn == "Y" else "로컬(AICORE_LOCAL_LLM_BASE_URL·AICORE_LOCAL_MODEL)"
+            raise ValueError(f"AICORE_GPU_YN={yn} 인데 {side} 값이 비어 있습니다")
+        self.llm_base_url = url
+        self.model_answer = self.model_classify = self.model_summarize = self.model_vision = model
+        return self
+
+    @property
+    def llm_target(self) -> str:
+        yn = self.gpu_yn.strip().upper()
+        return "GPU" if yn == "Y" else "LOCAL" if yn == "N" else "CUSTOM"
 
     def model_for(self, purpose: str) -> str:
         return {
