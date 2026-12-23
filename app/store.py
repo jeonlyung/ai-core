@@ -42,6 +42,7 @@ T_PVER, T_SET, T_CHG, T_EVAL = "TB_AI_PROMPT_VER_M", "TB_AI_SETTING_M", "TB_AI_C
 T_RULE, T_HIT = "TB_AI_RULE_M", "TB_AI_RULE_HIT_H"
 T_MLM, T_MLV, T_PRED = "TB_AI_ML_MODEL_M", "TB_AI_ML_VER_M", "TB_AI_ML_PRED_H"
 T_SAMP = "TB_AI_MKT_SAMPLE_F"
+T_KBDOC, T_PAIR = "TB_AI_KB_DOC_M", "TB_AI_TRAIN_PAIR_F"
 
 # 파이썬 이름 → DB 표현식. {p} 는 테이블 별칭 접두사("a." 또는 빈 값).
 # 'Y'/'N' 컬럼은 파이썬에서 쓰던 0/1 로 읽는다 (예: DEGRADED_YN → degraded).
@@ -82,6 +83,13 @@ _COLS: dict[str, dict[str, str]] = {
              "price": "{p}PRICE", "sold": "({p}SOLD_YN = 'Y')", "sold_price": "{p}SOLD_PRICE",
              "deleted": "({p}USE_YN = 'N')", "source": "{p}SRC_CD", "created_at": "{p}FST_REG_DTM",
              "updated_at": "{p}LST_CHG_DTM"},
+    T_KBDOC: {"doc_id": "{p}DOC_ID", "kb": "{p}KB_NM", "title": "{p}DOC_TITLE", "file_name": "{p}FILE_NM",
+              "content": "{p}DOC_CNTS", "chars": "CHAR_LENGTH({p}DOC_CNTS)", "created_by": "{p}FST_REG_ID",
+              "created_at": "{p}FST_REG_DTM", "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
+    T_PAIR: {"id": "{p}PAIR_ID", "task": "{p}TASK_NM", "title": "{p}PAIR_TITLE", "src_file": "{p}SRC_FILE_NM",
+             "src": "{p}SRC_CNTS", "tgt_file": "{p}TGT_FILE_NM", "tgt": "{p}TGT_CNTS", "status": "{p}STAT_CD",
+             "split": "{p}SPLIT_CD", "source": "{p}SRC_CD", "note": "{p}RMK", "created_by": "{p}FST_REG_ID",
+             "created_at": "{p}FST_REG_DTM", "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
 }
 
 
@@ -954,3 +962,110 @@ def listing_stats() -> dict[str, Any]:
     return {"total": total["n"] or 0, "deleted": total["deleted"] or 0, "by_category": rows,
             "recent": query(f"SELECT {_sel(T_SAMP, skip=('request_id', 'deleted', 'created_at'))} FROM {T_SAMP} "
                             f"ORDER BY LST_CHG_DTM DESC LIMIT 20")}
+
+
+# --------------------------------------------------------------------------
+# 지식베이스 문서 (관리자 콘솔에서 올린 것. data/docs 파일 문서와 함께 색인된다)
+# --------------------------------------------------------------------------
+
+
+def kb_docs(with_content: bool = False) -> list[dict[str, Any]]:
+    skip = () if with_content else ("content",)
+    return query(f"SELECT {_sel(T_KBDOC, skip=skip)} FROM {T_KBDOC} WHERE USE_YN = 'Y' ORDER BY KB_NM, DOC_ID")
+
+
+def kb_doc(doc_id: str) -> dict[str, Any] | None:
+    rows = query(f"SELECT {_sel(T_KBDOC)} FROM {T_KBDOC} WHERE DOC_ID = ? AND USE_YN = 'Y'", (doc_id,))
+    return rows[0] if rows else None
+
+
+def save_kb_doc(doc_id: str, kb: str, title: str, content: str, file_name: str | None, user_id: str) -> None:
+    """같은 ID 면 덮어쓴다 (삭제했던 문서도 다시 살아난다)."""
+    t = now()
+    execute(
+        f"""INSERT INTO {T_KBDOC} (DOC_ID, KB_NM, DOC_TITLE, FILE_NM, DOC_CNTS, USE_YN,
+                                   FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID)
+            VALUES (?,?,?,?,?,'Y',?,?,?,?)
+            ON DUPLICATE KEY UPDATE KB_NM = VALUES(KB_NM), DOC_TITLE = VALUES(DOC_TITLE),
+              FILE_NM = COALESCE(VALUES(FILE_NM), FILE_NM), DOC_CNTS = VALUES(DOC_CNTS), USE_YN = 'Y',
+              LST_CHG_DTM = VALUES(LST_CHG_DTM), LST_CHG_ID = VALUES(LST_CHG_ID)""",
+        (doc_id, kb, title, file_name, content, t, user_id, t, user_id),
+    )
+
+
+def delete_kb_doc(doc_id: str, user_id: str) -> bool:
+    with _lock:
+        n = conn().execute(
+            f"UPDATE {T_KBDOC} SET USE_YN = 'N', LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE DOC_ID = ? AND USE_YN = 'Y'",
+            (now(), user_id, doc_id)).rowcount
+    return n > 0
+
+
+# --------------------------------------------------------------------------
+# 파인튜닝 학습 데이터 (입력 문서 → 정답 문서 짝). 본문은 사람이 쓴 글이라 암호화 설정을 따른다
+# --------------------------------------------------------------------------
+
+_PAIR_EDITABLE = {"title": "PAIR_TITLE", "src_file": "SRC_FILE_NM", "src": "SRC_CNTS", "tgt_file": "TGT_FILE_NM",
+                  "tgt": "TGT_CNTS", "status": "STAT_CD", "split": "SPLIT_CD", "note": "RMK"}
+_PAIR_SECRET = ("src", "tgt")
+
+
+def _pair_out(r: dict[str, Any]) -> dict[str, Any]:
+    for k in _PAIR_SECRET:
+        if k in r:
+            r[k] = crypto.dec(r[k])
+    return r
+
+
+def train_pairs(task: str | None = None, status: str | None = None, split: str | None = None,
+                with_content: bool = False) -> list[dict[str, Any]]:
+    where, args = ["USE_YN = 'Y'"], []
+    for col, v in (("TASK_NM", task), ("STAT_CD", status), ("SPLIT_CD", split)):
+        if v:
+            where.append(f"{col} = ?"); args.append(v)
+    skip = () if with_content else _PAIR_SECRET
+    rows = query(f"SELECT {_sel(T_PAIR, skip=skip)} FROM {T_PAIR} WHERE {' AND '.join(where)} ORDER BY PAIR_ID DESC",
+                 tuple(args))
+    return [_pair_out(r) for r in rows]
+
+
+def train_pair(pair_id: int) -> dict[str, Any] | None:
+    rows = query(f"SELECT {_sel(T_PAIR)} FROM {T_PAIR} WHERE PAIR_ID = ? AND USE_YN = 'Y'", (pair_id,))
+    return _pair_out(rows[0]) if rows else None
+
+
+def add_train_pair(task: str, title: str, src: str, tgt: str, user_id: str, *, src_file: str | None = None,
+                   tgt_file: str | None = None, split: str = "TRAIN", source: str = "UPLOAD",
+                   note: str | None = None) -> int:
+    t = now()
+    with _lock:
+        cur = conn().execute(
+            f"""INSERT INTO {T_PAIR} (TASK_NM, PAIR_TITLE, SRC_FILE_NM, SRC_CNTS, TGT_FILE_NM, TGT_CNTS, SPLIT_CD,
+                                      SRC_CD, RMK, FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (task, title, src_file, crypto.enc(src), tgt_file, crypto.enc(tgt), split, source, note,
+             t, user_id, t, user_id))
+    return int(cur.lastrowid)
+
+
+def update_train_pair(pair_id: int, changes_: dict[str, Any], user_id: str) -> bool:
+    sets, args = [], []
+    for k, v in changes_.items():
+        if k in _PAIR_EDITABLE and v is not None:
+            sets.append(f"{_PAIR_EDITABLE[k]} = ?")
+            args.append(crypto.enc(v) if k in _PAIR_SECRET else v)
+    if not sets:
+        return train_pair(pair_id) is not None
+    with _lock:
+        n = conn().execute(
+            f"UPDATE {T_PAIR} SET {', '.join(sets)}, LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE PAIR_ID = ? AND USE_YN = 'Y'",
+            tuple(args + [now(), user_id, pair_id])).rowcount
+    return n > 0
+
+
+def delete_train_pair(pair_id: int, user_id: str) -> bool:
+    with _lock:
+        n = conn().execute(
+            f"UPDATE {T_PAIR} SET USE_YN = 'N', LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE PAIR_ID = ? AND USE_YN = 'Y'",
+            (now(), user_id, pair_id)).rowcount
+    return n > 0

@@ -10,6 +10,11 @@
   학습 데이터  GET  /admin/api/finetune/preview · /finetune/export.jsonl
   변경 이력    GET  /admin/api/changes
   운영         GET  /admin/api/workflows · /workflows/{name}/source · /kb   POST /admin/api/reload
+  파일 변환    POST /admin/api/convert   (Word·PDF·Excel·PowerPoint·Markdown → Markdown, 저장 안 함)
+  지식베이스   GET  /admin/api/kb/docs · /kb/docs/{id}   PUT /kb/docs/{id}   DELETE /kb/docs/{id}
+  양식         POST /admin/api/prompts/{name}/template   (system 의 [양식] 구역만 바꿔 새 버전)
+  문서 학습    GET  /admin/api/train/pairs · /train/pairs/{id} · /train/export.jsonl
+               POST /admin/api/train/pairs   PUT /train/pairs/{id}   DELETE /train/pairs/{id}
   업무 규칙    GET  /admin/api/rules · /rules/{id} · /rules/hits    PUT /rules/{id}
                POST /admin/api/rules/{id}/enabled · /rules/{id}/reset · /rules/test   DELETE /rules/{id}
   ML 모델      GET  /admin/api/ml/models · /ml/predictions · /ml/models/{name}/metrics
@@ -22,26 +27,29 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import csv
 import io
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import alerts, crypto, evaluation, limits, routing, store
+from . import alerts, crypto, docconv, evaluation, limits, routing, store
 from .config import settings
 from .deps import admin_only
 from .llm import LLMError, get_llm
 from .ml import MLError, get_ml
 from .prompts import PromptError, get_prompts
-from .rag import get_rag
+from .rag import get_rag, load_documents
 from .rules import RuleError, get_rules
-from .security import User, roles
+from .security import User, deidentify, roles
 from .workflow import get_workflows
 
 router = APIRouter(prefix="/admin/api", tags=["admin"])
@@ -383,6 +391,212 @@ def reload(user: Admin) -> dict:
 @router.get("/kb")
 def kb(user: Admin) -> dict:
     return get_rag().knowledge_bases()
+
+
+# --------------------------------------------------------------------------
+# 파일 변환 · 지식베이스 문서 · 양식 · 파인튜닝 학습 데이터(문서 짝)
+#   파일은 브라우저가 base64 로 읽어 JSON 으로 보낸다 (멀티파트 처리 라이브러리를 따로 두지 않으려고)
+# --------------------------------------------------------------------------
+
+_ID = r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,63}$"
+_KB = r"^kb_[a-z0-9_]{1,40}$"
+_TASK = r"^[a-z][a-z0-9_]{0,63}$"
+_DOC_MAX = 2_000_000  # 글자 수. 설계서 한 편이 수십만 자를 넘는 일은 드물다
+
+
+class ConvertIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_b64: str = Field(min_length=1, max_length=(docconv.MAX_BYTES * 4) // 3 + 8)
+
+
+@router.post("/convert")
+def convert(body: ConvertIn, user: Admin) -> dict:
+    """올린 파일을 Markdown 으로 바꿔 돌려준다 (저장하지 않음). 화면에서 확인·수정한 뒤 저장한다."""
+    try:
+        data = base64.b64decode(body.content_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "파일 내용을 읽지 못했습니다 (base64 아님)") from None
+    try:
+        md = docconv.to_markdown(body.filename, data)
+    except docconv.DocConvError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"filename": body.filename, "markdown": md, "chars": len(md), "pii": deidentify(md).kinds}
+
+
+# ---- 지식베이스 문서 (DB) ----
+
+class KbDocIn(BaseModel):
+    kb: str = Field(pattern=_KB)
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=_DOC_MAX)
+    file_name: str | None = Field(None, max_length=255)
+
+
+def _file_doc_ids() -> set[str]:
+    return {c.doc_id for c in load_documents(settings.docs_dir)}
+
+
+@router.get("/kb/docs")
+def kb_docs(user: Admin) -> dict:
+    return {"docs": store.kb_docs(), "file_docs": sorted(_file_doc_ids()), "rag_mode": settings.rag_mode}
+
+
+@router.get("/kb/docs/{doc_id}")
+def kb_doc(doc_id: str, user: Admin) -> dict:
+    d = store.kb_doc(doc_id)
+    if not d:
+        raise HTTPException(404, "없는 문서")
+    return d
+
+
+@router.put("/kb/docs/{doc_id}")
+def kb_doc_save(doc_id: Annotated[str, Path(pattern=_ID)], body: KbDocIn, user: Admin) -> dict:
+    if doc_id in _file_doc_ids():
+        raise HTTPException(409, f"{doc_id} 는 배포 파일(data/docs) 문서 ID 입니다. 다른 ID 를 쓰세요")
+    store.save_kb_doc(doc_id, body.kb, body.title, body.content, body.file_name, user.id)
+    total = get_rag().reindex()
+    store.log_change(user.id, "kb", doc_id, "save", {"kb": body.kb, "title": body.title, "chars": len(body.content)})
+    sections = sum(1 for c in getattr(get_rag(), "chunks", []) if c.doc_id == doc_id)
+    return {"ok": True, "doc_id": doc_id, "sections": sections, "chunks": total,
+            "note": "외부 RAG 제품 모드에서는 이 문서가 검색에 들어가지 않습니다" if settings.rag_mode == "http" else ""}
+
+
+@router.delete("/kb/docs/{doc_id}")
+def kb_doc_delete(doc_id: str, user: Admin) -> dict:
+    if not store.delete_kb_doc(doc_id, user.id):
+        raise HTTPException(404, "없는 문서")
+    total = get_rag().reindex()
+    store.log_change(user.id, "kb", doc_id, "delete")
+    return {"ok": True, "chunks": total}
+
+
+# ---- 양식: 프롬프트 system 의 [양식] 구역만 바꿔 새 버전을 만든다 ----
+
+class TemplateIn(BaseModel):
+    template: str = Field(min_length=1, max_length=20_000)
+    note: str = Field("", max_length=500)
+    activate: bool = False
+
+
+# 줄 맨 앞의 '[양식]' 부터 다음 줄 맨 앞 '[제목]' 직전까지 (본문 속 "[양식]을 따라" 같은 글자에는 걸리지 않게)
+_FORM = re.compile(r"(^\[양식\][^\n]*\n)(.*?)(\n\[[^\]\n]+\][^\n]*\n)", re.S | re.M)
+
+
+@router.post("/prompts/{name}/template")
+def prompt_template(name: str, body: TemplateIn, user: Admin) -> dict:
+    reg = get_prompts()
+    try:
+        cur = reg.get(name)
+    except KeyError:
+        raise HTTPException(404, f"없는 프롬프트: {name}") from None
+    if not _FORM.search(cur.system):
+        raise HTTPException(400, "이 프롬프트에는 바꿀 [양식] 구역이 없습니다 (system 에 '[양식]' 다음 '[다른 제목]' 이 있어야 합니다)")
+    system = _FORM.sub(lambda m: m.group(1) + body.template.strip() + "\n" + m.group(3), cur.system, count=1)
+    note = body.note or f"양식 교체 ({cur.version} 기준)"
+    try:
+        out = reg.create_version(name, system, cur.user, note, user.id)
+    except PromptError as e:
+        raise HTTPException(400, str(e)) from None
+    if body.activate:
+        out["previous"] = reg.set_active(name, out["version"], user.id)
+        out["active"] = out["version"]
+    return out
+
+
+# ---- 파인튜닝 학습 데이터 (입력 문서 → 정답 문서) ----
+
+class PairIn(BaseModel):
+    task: str = Field("design_doc", pattern=_TASK)
+    title: str = Field(min_length=1, max_length=255)
+    src: str = Field(min_length=1, max_length=_DOC_MAX)
+    tgt: str = Field(min_length=1, max_length=_DOC_MAX)
+    src_file: str | None = Field(None, max_length=255)
+    tgt_file: str | None = Field(None, max_length=255)
+    split: str = Field("TRAIN", pattern="^(TRAIN|EVAL)$")
+    source: str = Field("UPLOAD", pattern="^(UPLOAD|AI_EDIT)$")
+    note: str | None = Field(None, max_length=1000)
+
+
+class PairPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=255)
+    src: str | None = Field(None, min_length=1, max_length=_DOC_MAX)
+    tgt: str | None = Field(None, min_length=1, max_length=_DOC_MAX)
+    status: str | None = Field(None, pattern="^(DRAFT|APPROVED|EXCLUDED)$")
+    split: str | None = Field(None, pattern="^(TRAIN|EVAL)$")
+    note: str | None = Field(None, max_length=1000)
+
+
+def _approx_tokens(text: str) -> int:
+    return max(1, len(text) * 2 // 3)  # 한국어는 대략 글자 1.5개에 토큰 1개 (대략치)
+
+
+@router.get("/train/pairs")
+def train_pairs(user: Admin, task: str | None = None, status: str | None = None, split: str | None = None) -> dict:
+    rows = store.train_pairs(task, status, split)
+    counts: dict[str, int] = {}
+    for r in store.train_pairs(task):
+        k = f"{r['status']}/{r['split']}"
+        counts[k] = counts.get(k, 0) + 1
+    return {"items": rows, "counts": counts}
+
+
+@router.get("/train/pairs/{pair_id}")
+def train_pair(pair_id: int, user: Admin) -> dict:
+    p = store.train_pair(pair_id)
+    if not p:
+        raise HTTPException(404, "없는 학습 데이터")
+    p["pii"] = {"src": deidentify(p["src"] or "").kinds, "tgt": deidentify(p["tgt"] or "").kinds}
+    p["approx_tokens"] = _approx_tokens((p["src"] or "") + (p["tgt"] or ""))
+    return p
+
+
+@router.post("/train/pairs")
+def train_pair_add(body: PairIn, user: Admin) -> dict:
+    pid = store.add_train_pair(body.task, body.title, body.src, body.tgt, user.id, src_file=body.src_file,
+                               tgt_file=body.tgt_file, split=body.split, source=body.source, note=body.note)
+    store.log_change(user.id, "train", body.task, "add", {"id": pid, "title": body.title, "source": body.source})
+    return {"ok": True, "id": pid}
+
+
+@router.put("/train/pairs/{pair_id}")
+def train_pair_update(pair_id: int, body: PairPatch, user: Admin) -> dict:
+    if not store.update_train_pair(pair_id, body.model_dump(exclude_none=True), user.id):
+        raise HTTPException(404, "없는 학습 데이터")
+    store.log_change(user.id, "train", str(pair_id), "update",
+                     {k: v for k, v in body.model_dump(exclude_none=True).items() if k not in ("src", "tgt")})
+    return {"ok": True}
+
+
+@router.delete("/train/pairs/{pair_id}")
+def train_pair_delete(pair_id: int, user: Admin) -> dict:
+    if not store.delete_train_pair(pair_id, user.id):
+        raise HTTPException(404, "없는 학습 데이터")
+    store.log_change(user.id, "train", str(pair_id), "delete")
+    return {"ok": True}
+
+
+def _pair_messages(task: str, src: str, tgt: str) -> list[dict[str, str]]:
+    """학습 입력을 실제 서비스와 같은 모양으로: 지금 적용 중인 프롬프트(양식 포함)로 감싼다."""
+    try:
+        _, msgs = get_prompts().render(task, None, question=src, documents="(없음)")
+    except KeyError:
+        msgs = [{"role": "user", "content": src}]
+    return [*msgs, {"role": "assistant", "content": tgt}]
+
+
+@router.get("/train/export.jsonl")
+def train_export(user: Admin, task: str = Query("design_doc", pattern=_TASK),
+                 split: str = Query("TRAIN", pattern="^(TRAIN|EVAL)$")) -> Response:
+    """검토완료(APPROVED)만 내보낸다. split=TRAIN 은 학습용, EVAL 은 평가용."""
+    rows = store.train_pairs(task, "APPROVED", split, with_content=True)
+    lines = [json.dumps({"messages": _pair_messages(task, r["src"], r["tgt"]),
+                         "meta": {"id": r["id"], "title": r["title"], "source": r["source"]}}, ensure_ascii=False)
+             for r in rows]
+    store.log_change(user.id, "train", task, "export", {"rows": len(lines), "split": split})
+    body = "\n".join(lines) + ("\n" if lines else "")
+    fname = f"{task}_{split.lower()}.jsonl"
+    return Response(body.encode("utf-8"), media_type="application/jsonl",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 

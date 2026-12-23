@@ -63,7 +63,8 @@ spec:
             periodSeconds: 20
           resources:
             requests: { cpu: 100m, memory: 256Mi }
-            limits:   { cpu: "1",  memory: 512Mi }
+            # 문서 변환(markitdown: Word·PDF·Excel) 이 한 번에 수백 MB 를 쓸 수 있어 여유를 둔다
+            limits:   { cpu: "1",  memory: 1Gi }
       volumes:
         - name: merged-ca
           emptyDir: {}

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections import Counter
@@ -20,6 +21,8 @@ from pathlib import Path
 import httpx
 
 from .config import settings
+
+log = logging.getLogger("aicore.rag")
 
 
 @dataclass
@@ -57,40 +60,64 @@ def tokenize(text: str) -> list[str]:
 FRONT = re.compile(r"^---\n(.*?)\n---\n", re.S)
 
 
+def parse_document(raw: str, *, doc_id: str, title: str, kb: str = "kb_public") -> list[Chunk]:
+    """Markdown 한 편 → '## 제목' 단위 조각. 머리말(--- ... ---)이 있으면 그 값이 인자보다 우선한다."""
+    meta: dict[str, str] = {}
+    m = FRONT.match(raw)
+    body = raw
+    if m:
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip()
+        body = raw[m.end() :]
+    doc_id = meta.get("doc_id", doc_id)
+    title = meta.get("title", title)
+    kb = meta.get("kb", kb)
+    related = [r.strip() for r in meta.get("related", "").strip("[]").split(",") if r.strip()]
+
+    chunks: list[Chunk] = []
+    section = "서두"
+    buf: list[str] = []
+
+    def flush() -> None:
+        text = "\n".join(buf).strip()
+        if text:
+            chunks.append(Chunk(doc_id, title, section, kb, text, related=related))
+
+    for line in body.splitlines():
+        if line.startswith("## "):
+            flush()
+            section = line[3:].strip()
+            buf = []
+        else:
+            buf.append(line)
+    flush()
+    return chunks
+
+
 def load_documents(docs_dir: Path) -> list[Chunk]:
     chunks: list[Chunk] = []
     for path in sorted(docs_dir.glob("*.md")):
-        raw = path.read_text(encoding="utf-8")
-        meta: dict[str, str] = {}
-        m = FRONT.match(raw)
-        body = raw
-        if m:
-            for line in m.group(1).splitlines():
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    meta[k.strip()] = v.strip()
-            body = raw[m.end() :]
-        doc_id = meta.get("doc_id", path.stem)
-        title = meta.get("title", path.stem)
-        kb = meta.get("kb", "kb_public")
-        related = [r.strip() for r in meta.get("related", "").strip("[]").split(",") if r.strip()]
+        chunks.extend(parse_document(path.read_text(encoding="utf-8"), doc_id=path.stem, title=path.stem))
+    return chunks
 
-        section = "서두"
-        buf: list[str] = []
 
-        def flush() -> None:
-            text = "\n".join(buf).strip()
-            if text:
-                chunks.append(Chunk(doc_id, title, section, kb, text, related=related))
+def load_db_documents() -> list[Chunk]:
+    """관리자 콘솔에서 올린 문서(DB). DB 가 안 되면 파일 문서만으로 계속 동작한다."""
+    from . import store  # store 가 무거운 연결을 여므로 쓸 때만 불러온다
 
-        for line in body.splitlines():
-            if line.startswith("## "):
-                flush()
-                section = line[3:].strip()
-                buf = []
-            else:
-                buf.append(line)
-        flush()
+    try:
+        rows = store.kb_docs(with_content=True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("DB 지식베이스 문서를 읽지 못해 파일 문서만 씁니다: %s", type(e).__name__)
+        return []
+    chunks: list[Chunk] = []
+    for r in rows:
+        # DB 의 KB·ID 가 기준이다 (본문에 머리말이 섞여 들어와도 권한 구분이 바뀌지 않게)
+        for c in parse_document(r["content"] or "", doc_id=r["doc_id"], title=r["title"], kb=r["kb"]):
+            c.doc_id, c.kb = r["doc_id"], r["kb"]
+            chunks.append(c)
     return chunks
 
 
@@ -108,7 +135,7 @@ class MockRag:
 
     # 관리자가 문서를 올리면 호출(= 제품의 '자동 반영'에 해당)
     def reindex(self) -> int:
-        self.chunks = load_documents(self.docs_dir)
+        self.chunks = load_documents(self.docs_dir) + load_db_documents()
         self._tf = [Counter(tokenize(c.title + " " + c.section + " " + c.text)) for c in self.chunks]
         self._len = [sum(t.values()) or 1 for t in self._tf]
         self._avg = sum(self._len) / max(len(self._len), 1)

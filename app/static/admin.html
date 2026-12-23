@@ -162,6 +162,20 @@
 
   <!-- ───────── 프롬프트 ───────── -->
   <section id="tab-prompts" hidden>
+    <details class="panel" style="margin-bottom:12px"><summary><b>양식 올리기</b> <span class="sub">— 회사 문서 양식으로 프롬프트의 [양식] 구역만 바꿔 새 버전을 만듭니다</span></summary>
+      <div class="form" style="margin-top:10px">
+        <select id="tp-name"><option value="design_doc">design_doc (설계서)</option></select>
+        <input type="file" id="tp-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
+        <span class="sub">목차·표 머리만 남기고 예시 내용은 지우는 게 좋습니다 (길면 모델이 내용을 베낍니다)</span>
+      </div>
+      <textarea id="tp-body" rows="12" placeholder="양식 파일을 고르거나 목차를 직접 적으세요"></textarea>
+      <div class="form" style="margin-top:8px">
+        <input id="tp-note" placeholder="메모 (예: 2027 표준 양식)" style="flex:1 1 240px">
+        <label class="inline"><input type="checkbox" id="tp-activate"> 바로 적용</label>
+        <button class="primary" id="tp-save">새 버전 만들기</button>
+        <span class="msg" id="tp-msg"></span>
+      </div>
+    </details>
     <div class="row">
       <div class="narrow panel"><h3>프롬프트</h3><div id="plist"></div></div>
       <div class="col panel" id="pview"><span class="muted">왼쪽에서 프롬프트를 고르세요</span></div>
@@ -250,6 +264,48 @@
 
   <!-- ───────── 학습 데이터 ───────── -->
   <section id="tab-ft" hidden>
+    <div class="panel" style="margin-bottom:12px">
+      <h3>문서 학습 데이터 <span class="sub">입력 문서(분석서) → 정답 문서(설계서) 짝. 검토완료만 학습에 씁니다</span></h3>
+      <div class="form">
+        <select id="tr-task"><option value="design_doc">design_doc (분석서 → 설계서)</option></select>
+        <select id="tr-filter"><option value="">전체</option><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select>
+        <button id="tr-reload" class="sm">새로고침</button>
+        <span id="tr-counts" class="sub"></span>
+        <span style="flex:1"></span>
+        <button id="tr-exp-train">학습용 JSONL</button>
+        <button id="tr-exp-eval">평가용 JSONL</button>
+      </div>
+      <div class="row">
+        <div class="narrow"><div id="tr-list" class="scroll"></div><button id="tr-new" style="margin-top:8px">+ 새 학습 데이터</button></div>
+        <div class="col" id="tr-edit">
+          <div class="form">
+            <input id="tr-title" placeholder="제목 (예: OO 프로젝트 회원관리)" style="flex:1 1 240px">
+            <select id="tr-split"><option value="TRAIN">학습용</option><option value="EVAL">평가용</option></select>
+            <select id="tr-status"><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select>
+          </div>
+          <div class="row">
+            <div class="col">
+              <div class="form"><b>입력 (분석서)</b><input type="file" id="tr-src-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt"></div>
+              <textarea id="tr-src" rows="16"></textarea>
+              <div class="sub" id="tr-src-pii"></div>
+            </div>
+            <div class="col">
+              <div class="form"><b>정답 (설계서)</b><input type="file" id="tr-tgt-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
+                <button class="sm" id="tr-ai" title="입력 문서로 AI 초안을 만들어 정답 칸에 넣습니다. 고친 뒤 저장하면 'AI 초안을 고친 것'으로 기록됩니다">AI 초안 만들기</button></div>
+              <textarea id="tr-tgt" rows="16"></textarea>
+              <div class="sub" id="tr-tgt-pii"></div>
+            </div>
+          </div>
+          <div class="form" style="margin-top:8px">
+            <input id="tr-note" placeholder="검토 메모" style="flex:1 1 240px">
+            <button class="primary" id="tr-save">저장</button>
+            <button class="danger" id="tr-del">삭제</button>
+            <span class="msg" id="tr-msg"></span>
+          </div>
+          <div class="sub">개인정보·고객사명은 지우고 저장하세요. 학습한 모델은 학습 데이터를 그대로 말할 수 있습니다.</div>
+        </div>
+      </div>
+    </div>
     <div class="panel">
       <h3>파인튜닝 학습 데이터 내보내기</h3>
       <div class="sub">사용자가 👍 평가한 질문·답변을 대화 형식(JSONL)으로 내보냅니다. 이력에 저장된 값이라 <b>개인정보는 이미 가려져</b> 있습니다. 학습에 쓰기 전에 사람이 한 번 검토하세요.</div>
@@ -272,10 +328,35 @@
 
   <!-- ───────── 지식베이스 ───────── -->
   <section id="tab-kb" hidden>
-    <div class="panel">
-      <button id="reload-all">문서 재색인 + 설정 다시 읽기</button>
-      <span class="sub">문서를 바꾼 뒤 누르면 바로 반영됩니다</span>
-      <div id="kblist" style="margin-top:10px"></div>
+    <div class="row">
+      <div class="col panel">
+        <h3>참고 문서 올리기</h3>
+        <div class="sub">Word·PDF·Excel·PowerPoint·Markdown·텍스트 파일을 Markdown 으로 바꿔 저장합니다. 저장하면 <b>배포 없이 바로</b> 검색에 들어갑니다.
+          HWP 는 한글에서 Word/PDF 로 저장해 올리세요. <b>## 제목</b> 단위로 잘려 검색되니 장마다 ## 제목을 두면 좋습니다.</div>
+        <div class="form" style="margin-top:10px">
+          <input type="file" id="kd-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
+        </div>
+        <div class="form">
+          <input id="kd-kb" list="kd-kbs" placeholder="지식베이스 (kb_design)" value="kb_design" style="width:170px">
+          <datalist id="kd-kbs"><option value="kb_design"><option value="kb_dangdang"><option value="kb_public"><option value="kb_ops"></datalist>
+          <input id="kd-id" placeholder="문서 ID (예: DSN-002)" style="width:170px">
+          <input id="kd-title" placeholder="제목" style="flex:1 1 200px">
+        </div>
+        <textarea id="kd-body" rows="14" placeholder="파일을 고르면 변환 결과가 여기 나옵니다. 고친 뒤 저장하세요"></textarea>
+        <div class="form" style="margin-top:8px">
+          <button class="primary" id="kd-save">저장 (바로 검색 반영)</button>
+          <button id="kd-new">새로 쓰기</button>
+          <span class="msg" id="kd-msg"></span>
+        </div>
+      </div>
+      <div class="col panel">
+        <h3>올린 문서</h3>
+        <div id="kd-list" class="scroll"></div>
+        <h3 style="margin-top:14px">지식베이스별 색인</h3>
+        <button id="reload-all" class="sm">문서 재색인 + 설정 다시 읽기</button>
+        <div id="kblist" style="margin-top:8px"></div>
+        <div class="sub" style="margin-top:6px">배포 파일(data/docs) 문서는 이미지와 함께 바뀝니다. 여기서 올린 문서는 DB 에 저장됩니다.</div>
+      </div>
     </div>
   </section>
 
@@ -297,7 +378,7 @@
       <div class="form">
         <select id="ch-kind"><option value="">전체</option><option value="prompt">프롬프트</option>
           <option value="model">모델</option><option value="rule">업무 규칙</option><option value="ml">ML 모델</option><option value="eval">품질 평가</option>
-          <option value="finetune">학습 데이터</option><option value="audit">이력 내보내기</option><option value="ops">운영</option></select>
+          <option value="finetune">학습 데이터</option><option value="train">문서 학습 데이터</option><option value="kb">지식베이스 문서</option><option value="audit">이력 내보내기</option><option value="ops">운영</option></select>
         <button id="ch-go">조회</button>
       </div>
       <table id="ch-table"></table>
@@ -432,7 +513,8 @@ function qualityRows(groups){
 }
 function changeText(c){
   let d = {}; try{ d = JSON.parse(c.detail||'{}'); }catch{}
-  const map = {activate:`${d.from} → ${d.to} 적용`, create:`새로 만듦 (${d.version})`, update:`수정 (버전 ${d.version})`,
+  const map = {activate:`${d.from} → ${d.to} 적용`, create:`새로 만듦 (${d.version})`, update:d.version?`수정 (버전 ${d.version})`:'수정'+(d.status?` → ${d.status}`:''),
+    save:`저장 (${d.kb} · ${esc(d.title)} · ${d.chars}자)`, add:`추가 #${d.id} ${d.title} (${d.source})`,
     route:`${d.from||'-'} → ${d.to||'-'}`, enable:'켬', disable:'끔', delete:d.how==='hidden'?'숨김(기본 규칙)':'삭제',
     reset:'기본값으로 되돌림', create_model:`모델 등록 (${(d.features||[]).join(', ')})`,
     add_version:`버전 ${d.version} 등록 (${d.kind}${d.endpoint?' '+d.endpoint:''})`,
@@ -912,7 +994,7 @@ $('#ev-bad').onclick = () => { $('#lf-score').value='-1'; showTab('logs'); };
 
 /* ───────── 학습 데이터 ───────── */
 function ftQuery(){ const p = new URLSearchParams({min_score:'1'}); if($('#ft-wf').value) p.set('workflow',$('#ft-wf').value); return p; }
-async function loadFt(){ $('#ft-out').innerHTML = ''; }
+async function loadFt(){ $('#ft-out').innerHTML = ''; loadPairs(); }
 $('#ft-preview').onclick = async () => {
   try{
     const j = await api('/admin/api/finetune/preview?'+ftQuery());
@@ -932,17 +1014,165 @@ async function loadFlows(){
     $('#flist').querySelectorAll('[data-f]').forEach(b=>b.onclick=async()=>{ $('#fbody').textContent = await api(`/admin/api/workflows/${encodeURIComponent(b.dataset.f)}/source`); });
   }catch(e){ fail($('#flist'), e); }
 }
+/* ───────── 파일 → Markdown (지식베이스·양식·학습 데이터 공통) ───────── */
+function fileB64(file){
+  return new Promise((ok, no) => { const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+}
+async function convertFile(input, msgEl){
+  const f = input.files[0]; if(!f) return null;
+  msgEl.innerHTML = `<span class="muted">${esc(f.name)} 변환 중…</span>`;
+  try{
+    const j = await api('/admin/api/convert', {method:'POST', body:JSON.stringify({filename:f.name, content_b64:await fileB64(f)})});
+    msgEl.innerHTML = `<span class="ok">${esc(f.name)} → ${j.chars.toLocaleString()}자</span>` + piiText(j.pii);
+    return j;
+  }catch(e){ fail(msgEl, e); return null; }
+  finally{ input.value = ''; }
+}
+const piiText = k => (k && k.length) ? ` <span class="warn">⚠ 개인정보 의심: ${esc(k.join(', '))} — 지우고 저장하세요</span>` : '';
+
+/* ───────── 지식베이스 ───────── */
+let kdFile = null;
 async function loadKb(){
   try{
     const kb = await api('/admin/api/kb');
     $('#kblist').innerHTML = Object.entries(kb).map(([k,v])=>`<div><b>${esc(k)}</b> <span class="muted">${v} 청크</span></div>`).join('')
       || '<span class="muted">외부 RAG 제품 모드에서는 비어 있습니다</span>';
   }catch(e){ fail($('#kblist'), e); }
+  try{
+    const j = await api('/admin/api/kb/docs');
+    $('#kd-list').innerHTML = j.docs.length ? '<table><tr><th>ID</th><th>지식베이스</th><th>제목</th><th>크기</th><th>변경</th><th></th></tr>'
+      + j.docs.map(d=>`<tr class="click" data-d="${esc(d.doc_id)}"><td>${esc(d.doc_id)}</td><td><span class="tag">${esc(d.kb)}</span></td>
+          <td>${esc(d.title)}<div class="sub">${esc(d.file_name||'')}</div></td><td>${(d.chars||0).toLocaleString()}자</td>
+          <td class="sub">${esc(ts(d.changed_at))}<br>${esc(d.changed_by)}</td>
+          <td><button class="sm danger" data-del="${esc(d.doc_id)}">삭제</button></td></tr>`).join('') + '</table>'
+      : '<span class="muted">아직 올린 문서가 없습니다</span>';
+    $('#kd-list').querySelectorAll('[data-d]').forEach(tr=>tr.onclick=async ev=>{
+      if(ev.target.dataset.del) return;
+      const d = await api('/admin/api/kb/docs/'+encodeURIComponent(tr.dataset.d));
+      $('#kd-id').value = d.doc_id; $('#kd-kb').value = d.kb; $('#kd-title').value = d.title; $('#kd-body').value = d.content;
+      kdFile = d.file_name; $('#kd-msg').innerHTML = `<span class="muted">${esc(d.doc_id)} 를 고치는 중</span>`;
+    });
+    $('#kd-list').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+      if(!confirm(b.dataset.del+' 문서를 지울까요? (검색에서 바로 빠집니다)')) return;
+      try{ await api('/admin/api/kb/docs/'+encodeURIComponent(b.dataset.del), {method:'DELETE'}); loadKb(); }catch(e){ fail($('#kd-msg'), e); }
+    });
+  }catch(e){ fail($('#kd-list'), e); }
 }
+$('#kd-file').onchange = async () => {
+  const name = $('#kd-file').files[0]?.name;
+  const j = await convertFile($('#kd-file'), $('#kd-msg')); if(!j) return;
+  kdFile = name; $('#kd-body').value = j.markdown;
+  if(!$('#kd-title').value) $('#kd-title').value = name.replace(/\.[^.]+$/, '');
+};
+$('#kd-new').onclick = () => { ['#kd-id','#kd-title','#kd-body'].forEach(x=>$(x).value=''); kdFile = null; $('#kd-msg').textContent = ''; };
+$('#kd-save').onclick = async () => {
+  const id = $('#kd-id').value.trim();
+  if(!id || !$('#kd-title').value.trim() || !$('#kd-body').value.trim()){ $('#kd-msg').innerHTML = '<span class="bad">문서 ID·제목·내용을 채우세요</span>'; return; }
+  try{
+    const j = await api('/admin/api/kb/docs/'+encodeURIComponent(id), {method:'PUT', body:JSON.stringify(
+      {kb:$('#kd-kb').value.trim(), title:$('#kd-title').value.trim(), content:$('#kd-body').value, file_name:kdFile})});
+    $('#kd-msg').innerHTML = `<span class="ok">저장됨 · ${j.sections}개 구역으로 검색에 반영</span>` + (j.note?` <span class="warn">${esc(j.note)}</span>`:'');
+    loadKb();
+  }catch(e){ fail($('#kd-msg'), e); }
+};
 $('#reload-all').onclick = async () => {
   try{ const j = await api('/admin/api/reload',{method:'POST'}); alert(`재색인 ${j.chunks} 청크 · 워크플로우 ${j.workflows}개`); loadKb(); }
   catch(e){ fail($('#kblist'), e); }
 };
+
+/* ───────── 양식 올리기 (프롬프트 탭) ───────── */
+$('#tp-file').onchange = async () => { const j = await convertFile($('#tp-file'), $('#tp-msg')); if(j) $('#tp-body').value = j.markdown; };
+$('#tp-save').onclick = async () => {
+  const name = $('#tp-name').value;
+  if(!$('#tp-body').value.trim()){ $('#tp-msg').innerHTML = '<span class="bad">양식 내용이 비어 있습니다</span>'; return; }
+  try{
+    const j = await api(`/admin/api/prompts/${encodeURIComponent(name)}/template`, {method:'POST', body:JSON.stringify(
+      {template:$('#tp-body').value, note:$('#tp-note').value, activate:$('#tp-activate').checked})});
+    $('#tp-msg').innerHTML = `<span class="ok">${esc(name)} ${esc(j.version)} 만듦${j.active?' · 적용됨':' · 적용하려면 아래 목록에서 고르세요'}</span>`;
+    loadPrompts();
+  }catch(e){ fail($('#tp-msg'), e); }
+};
+
+/* ───────── 문서 학습 데이터 (학습 데이터 탭) ───────── */
+let trId = null, trSource = 'UPLOAD', trFiles = {src:null, tgt:null};
+const ST = {DRAFT:'검토 전', APPROVED:'검토완료', EXCLUDED:'제외'};
+async function loadPairs(){
+  try{
+    const task = $('#tr-task').value, st = $('#tr-filter').value;
+    const j = await api(`/admin/api/train/pairs?task=${encodeURIComponent(task)}`+(st?`&status=${st}`:''));
+    const c = j.counts, n = k => c[k]||0;
+    $('#tr-counts').textContent = `검토완료 학습용 ${n('APPROVED/TRAIN')} · 평가용 ${n('APPROVED/EVAL')} · 검토 전 ${n('DRAFT/TRAIN')+n('DRAFT/EVAL')}`;
+    $('#tr-list').innerHTML = j.items.map(p=>`<div class="item click" data-p="${p.id}" style="cursor:pointer">
+        <b>#${p.id}</b> ${esc(p.title)}<div><span class="tag ${p.status==='APPROVED'?'ok':p.status==='EXCLUDED'?'bad':''}">${ST[p.status]}</span>
+        <span class="tag">${p.split==='EVAL'?'평가용':'학습용'}</span>${p.source==='AI_EDIT'?'<span class="tag">AI 초안 수정</span>':''}</div>
+        <div class="sub">${esc(ts(p.changed_at))} · ${esc(p.changed_by)}</div></div>`).join('') || '<span class="muted">없습니다</span>';
+    $('#tr-list').querySelectorAll('[data-p]').forEach(x=>x.onclick=()=>openPair(+x.dataset.p));
+  }catch(e){ fail($('#tr-list'), e); }
+}
+async function openPair(id){
+  try{
+    const p = await api('/admin/api/train/pairs/'+id);
+    trId = id; trSource = p.source; trFiles = {src:p.src_file, tgt:p.tgt_file};
+    $('#tr-title').value = p.title; $('#tr-split').value = p.split; $('#tr-status').value = p.status;
+    $('#tr-src').value = p.src; $('#tr-tgt').value = p.tgt; $('#tr-note').value = p.note||'';
+    $('#tr-src-pii').innerHTML = piiText(p.pii.src); $('#tr-tgt-pii').innerHTML = piiText(p.pii.tgt);
+    $('#tr-msg').innerHTML = `<span class="muted">#${id} · 약 ${p.approx_tokens.toLocaleString()} 토큰</span>`;
+  }catch(e){ fail($('#tr-msg'), e); }
+}
+function newPair(){
+  trId = null; trSource = 'UPLOAD'; trFiles = {src:null, tgt:null};
+  ['#tr-title','#tr-src','#tr-tgt','#tr-note'].forEach(x=>$(x).value='');
+  $('#tr-split').value = 'TRAIN'; $('#tr-status').value = 'DRAFT';
+  ['#tr-src-pii','#tr-tgt-pii','#tr-msg'].forEach(x=>$(x).innerHTML='');
+}
+for(const side of ['src','tgt']){
+  $(`#tr-${side}-file`).onchange = async () => {
+    const name = $(`#tr-${side}-file`).files[0]?.name;
+    const j = await convertFile($(`#tr-${side}-file`), $(`#tr-${side}-pii`)); if(!j) return;
+    $(`#tr-${side}`).value = j.markdown; trFiles[side] = name;
+    if(side==='tgt') trSource = 'UPLOAD';
+    if(!$('#tr-title').value) $('#tr-title').value = name.replace(/\.[^.]+$/, '');
+  };
+}
+$('#tr-ai').onclick = async () => {
+  const src = $('#tr-src').value.trim();
+  if(!src){ $('#tr-msg').innerHTML = '<span class="bad">입력 문서를 먼저 넣으세요</span>'; return; }
+  const b = $('#tr-ai'); b.disabled = true;
+  $('#tr-msg').innerHTML = '<span class="muted">AI 초안 만드는 중… (1~3분)</span>';
+  try{
+    const j = await api(`/v1/workflows/${encodeURIComponent($('#tr-task').value)}/run`, {method:'POST', body:JSON.stringify({inputs:{question:src}})});
+    $('#tr-tgt').value = j.answer; trSource = 'AI_EDIT'; trFiles.tgt = null;
+    $('#tr-msg').innerHTML = `<span class="ok">AI 초안을 넣었습니다. 고친 뒤 저장하세요</span>` + (j.degraded?' <span class="warn">모델 호출 실패 — 검색 결과만 왔습니다</span>':'');
+  }catch(e){ fail($('#tr-msg'), e); }
+  finally{ b.disabled = false; }
+};
+$('#tr-save').onclick = async () => {
+  const body = {title:$('#tr-title').value.trim(), src:$('#tr-src').value, tgt:$('#tr-tgt').value,
+                split:$('#tr-split').value, note:$('#tr-note').value || null};
+  if(!body.title || !body.src.trim() || !body.tgt.trim()){ $('#tr-msg').innerHTML = '<span class="bad">제목·입력·정답을 채우세요</span>'; return; }
+  try{
+    if(trId){
+      await api('/admin/api/train/pairs/'+trId, {method:'PUT', body:JSON.stringify({...body, status:$('#tr-status').value})});
+    }else{
+      const j = await api('/admin/api/train/pairs', {method:'POST', body:JSON.stringify({...body, task:$('#tr-task').value,
+        source:trSource, src_file:trFiles.src, tgt_file:trFiles.tgt})});
+      trId = j.id;
+      if($('#tr-status').value !== 'DRAFT') await api('/admin/api/train/pairs/'+trId, {method:'PUT', body:JSON.stringify({status:$('#tr-status').value})});
+    }
+    await openPair(trId); loadPairs();
+    $('#tr-msg').innerHTML = `<span class="ok">#${trId} 저장됨</span> ` + $('#tr-msg').innerHTML;
+  }catch(e){ fail($('#tr-msg'), e); }
+};
+$('#tr-del').onclick = async () => {
+  if(!trId || !confirm(`#${trId} 학습 데이터를 지울까요?`)) return;
+  try{ await api('/admin/api/train/pairs/'+trId, {method:'DELETE'}); newPair(); loadPairs(); }catch(e){ fail($('#tr-msg'), e); }
+};
+$('#tr-new').onclick = newPair;
+$('#tr-reload').onclick = loadPairs; $('#tr-filter').onchange = loadPairs; $('#tr-task').onchange = loadPairs;
+$('#tr-exp-train').onclick = () => download(`/admin/api/train/export.jsonl?task=${encodeURIComponent($('#tr-task').value)}&split=TRAIN`, `${$('#tr-task').value}_train.jsonl`);
+$('#tr-exp-eval').onclick = () => download(`/admin/api/train/export.jsonl?task=${encodeURIComponent($('#tr-task').value)}&split=EVAL`, `${$('#tr-task').value}_eval.jsonl`);
+
 async function loadChanges(){
   try{
     const k = $('#ch-kind').value;
