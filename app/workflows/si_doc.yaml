@@ -4,13 +4,14 @@ description: SI 문서 작성. 문서 종류(doc_type)를 고르고 요청·입�
 # doc_type  = 문서 종류. 프롬프트 doc_<종류> 를 쓴다 (table → doc_table)
 # materials = 입력 자료 본문 (인터페이스 정의서·요구사항 등을 Markdown 으로 바꾼 것, 없으면 빈 값)
 # template  = 이번 요청에만 쓸 양식 (없으면 프롬프트의 기본 [양식])
-inputs: [question, doc_type, materials, template]
+# requirements = RFP 분석에서 고른 요구사항 표 (없으면 빈 값). 설계서의 요구사항 추적에 ID 가 이어진다
+inputs: [question, doc_type, materials, template, requirements]
 
 steps:
   # 1) 작성 표준·과거 예시를 찾는다. 요청과 자료 앞부분으로 검색한다
   - id: search
     type: retrieve
-    query: ${inputs.doc_type} ${inputs.question} ${inputs.materials}
+    query: ${inputs.doc_type} ${inputs.question} ${inputs.requirements} ${inputs.materials}
     kbs: [kb_design]
     top_k: 4
 
@@ -26,6 +27,7 @@ steps:
       question: ${inputs.question}
       materials: ${inputs.materials}
       template: ${inputs.template}
+      requirements: ${inputs.requirements}
       documents: ${search.text}
 
 output: ${draft.text}
