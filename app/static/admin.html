@@ -6,124 +6,238 @@
 <title>AI Core 콘솔</title>
 <style>
   :root{
-    --bg:#f6f7f9; --panel:#fff; --line:#e3e6ea; --ink:#1b1f24; --dim:#667085;
-    --accent:#2f5fd0; --warn:#b54708; --ok:#027a48; --bad:#b42318; --code:#f2f4f7;
-    --add:#e6f4ea; --del:#fdecea;
+    --bg:#f4f5f8; --panel:#fff; --line:#e6e8ee; --line2:#eef0f4; --ink:#151821; --dim:#6b7280; --dim2:#9aa1ad;
+    --accent:#4f46e5; --accent-2:#7c3aed; --accent-soft:#eef0ff; --accent-ink:#3730a3;
+    --warn:#b45309; --warn-soft:#fff6e5; --ok:#047857; --ok-soft:#e7f8f0; --bad:#c0262d; --bad-soft:#fdeceb;
+    --code:#f4f5f8; --add:#e6f4ea; --del:#fdecea;
+    --side:#0f1220; --side-ink:#c9cdd8; --side-dim:#7b8194; --side-hover:#1a1f33; --side-on:#262c47;
+    --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
+    --radius:14px;
   }
   @media (prefers-color-scheme: dark){
-    :root{ --bg:#14171c; --panel:#1b1f26; --line:#2b313a; --ink:#e7eaee; --dim:#98a2b3;
-           --accent:#7aa2f7; --warn:#f0a868; --ok:#6ece9a; --bad:#f97066; --code:#232932;
-           --add:#173b26; --del:#4a1d1a; }
+    :root{ --bg:#0d0f16; --panel:#151923; --line:#252b38; --line2:#1d2230; --ink:#e8eaf0; --dim:#9aa1b2; --dim2:#6b7385;
+           --accent:#8b8cff; --accent-2:#b48cff; --accent-soft:#1e2140; --accent-ink:#c7c8ff;
+           --warn:#f5a85a; --warn-soft:#2c2213; --ok:#5fd4a0; --ok-soft:#10271f; --bad:#ff7a73; --bad-soft:#2e1517;
+           --code:#1b2030; --add:#173b26; --del:#4a1d1a;
+           --side:#090b12; --side-hover:#141828; --side-on:#1f2440; --shadow:none; }
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);
-    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif}
-  header{padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);
-    display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-  h1{font-size:15px;margin:0;font-weight:650}
-  h3{font-size:13.5px;margin:0 0 8px}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);display:flex;
+    font:14px/1.6 Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased}
+
+  /* ── 왼쪽 메뉴 ── */
+  aside{width:252px;flex:0 0 252px;background:var(--side);color:var(--side-ink);height:100vh;position:sticky;top:0;
+    display:flex;flex-direction:column}
+  .brand{display:flex;gap:10px;align-items:center;padding:20px 18px 16px}
+  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px;letter-spacing:-.5px}
+  .brand b{display:block;color:#fff;font-size:14.5px;letter-spacing:-.2px}
+  .brand span{font-size:11.5px;color:var(--side-dim)}
+  #tabs{flex:1;overflow:auto;padding:4px 10px 12px}
+  .grp{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--side-dim);
+    padding:14px 10px 6px}
+  #tabs button{display:flex;width:100%;gap:10px;align-items:center;text-align:left;background:none;border:0;
+    color:var(--side-ink);padding:8px 10px;border-radius:9px;font-size:13.5px;margin:1px 0}
+  #tabs button svg{width:17px;height:17px;flex:0 0 17px;opacity:.75}
+  #tabs button:hover{background:var(--side-hover);color:#fff}
+  #tabs button.on{background:var(--side-on);color:#fff;font-weight:600}
+  #tabs button.on svg{opacity:1;color:#a5a6ff}
+  #tabs button .new{margin-left:auto;font-size:10px;font-weight:700;color:#c4b5fd;background:#2e2758;padding:0 6px;border-radius:99px}
+  .side-foot{border-top:1px solid #1e2336;padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px}
+  .side-foot label{font-size:11.5px;color:var(--side-dim)}
+  .side-foot input{background:#161a2b;border-color:#262c44;color:#fff;width:100%}
+  #whoami{font-size:12px;color:#fff}
+  #health .tag{border-color:#2c3350;color:var(--side-ink)}
+  #health .tag.ok{color:#6ee7b7;border-color:#1f5b47} #health .tag.warn{color:#fbbf77;border-color:#6b4a1f}
+
+  /* ── 본문 ── */
+  .content{flex:1;min-width:0;height:100vh;overflow:auto}
+  main{max-width:1440px;padding:28px 32px 60px}
+  .page-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:18px}
+  .page-ico{width:44px;height:44px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:0 0 44px}
+  .page-ico svg{width:22px;height:22px}
+  .page-head h2{margin:0;font-size:21px;letter-spacing:-.4px;font-weight:700}
+  .page-head p{margin:3px 0 0;color:var(--dim);font-size:13.5px;max-width:880px}
+  .crumb{font-size:11.5px;color:var(--accent);font-weight:600;letter-spacing:.02em}
+  .guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:0 0 18px;padding:0;list-style:none;counter-reset:g}
+  .guide li{counter-increment:g;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px 12px 46px;
+    position:relative;font-size:12.5px;color:var(--dim);box-shadow:var(--shadow)}
+  .guide li::before{content:counter(g);position:absolute;left:14px;top:12px;width:22px;height:22px;border-radius:50%;
+    background:var(--accent);color:#fff;font-size:11.5px;font-weight:700;display:grid;place-items:center}
+  .guide li b{display:block;color:var(--ink);font-size:13px;margin-bottom:1px}
+  .callout{display:flex;gap:10px;border-radius:12px;padding:11px 14px;font-size:12.5px;margin:0 0 16px;border:1px solid transparent}
+  .callout.info{background:var(--accent-soft);color:var(--accent-ink)}
+  .callout.warn{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 25%,transparent)}
+  .callout b{white-space:nowrap}
+
+  h3{font-size:14px;margin:0 0 4px;font-weight:650;letter-spacing:-.1px}
+  h3 + .sub{margin-bottom:10px}
   .sub{color:var(--dim);font-size:12px}
+  .panel-title{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .panel-title .num{width:22px;height:22px;border-radius:7px;background:var(--accent-soft);color:var(--accent);font-size:11.5px;font-weight:700;display:grid;place-items:center}
   select,input,button,textarea{font:inherit;color:inherit;background:var(--panel);
-    border:1px solid var(--line);border-radius:7px;padding:6px 10px}
-  textarea{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
-  button{cursor:pointer}
+    border:1px solid var(--line);border-radius:9px;padding:7px 11px;transition:border-color .15s,box-shadow .15s,background .15s}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  input[type=file]{padding:6px;font-size:12.5px;border-style:dashed;background:var(--code);cursor:pointer}
+  input[type=checkbox]{padding:0;width:15px;height:15px;accent-color:var(--accent)}
+  textarea{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.55;resize:vertical}
+  button{cursor:pointer;font-weight:550;white-space:nowrap}
+  #kd-list td:first-child{white-space:nowrap}
+  button:hover:not(:disabled){border-color:var(--dim2)}
   button:disabled{opacity:.5;cursor:default}
-  button.primary{background:var(--accent);color:#fff;border-color:transparent}
+  button.primary{background:var(--accent);color:#fff;border-color:transparent;box-shadow:0 1px 2px rgba(79,70,229,.3)}
+  button.primary:hover:not(:disabled){filter:brightness(1.08);border-color:transparent}
   button.danger{color:var(--bad)}
-  button.sm{padding:2px 8px;font-size:12px}
-  nav{display:flex;gap:4px;padding:10px 20px 0;flex-wrap:wrap}
-  nav button{border-radius:7px 7px 0 0;border-bottom:none;opacity:.55}
-  nav button.on{opacity:1;font-weight:600}
-  main{padding:16px 20px 40px}
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
-  .row{display:flex;gap:12px;flex-wrap:wrap}
-  .col{flex:1 1 360px;min-width:300px}
+  button.danger:hover:not(:disabled){background:var(--bad-soft);border-color:transparent}
+  button.sm{padding:3px 9px;font-size:12px;border-radius:7px}
+  code{background:var(--code);padding:1px 5px;border-radius:5px;font-size:12px}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow)}
+  details.panel > summary{cursor:pointer;list-style:none}
+  .row{display:flex;gap:16px;flex-wrap:wrap}
+  .row + .row,section > .panel + .panel,.col > .panel + .panel{margin-top:16px}
+  .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+  .col{flex:1 1 380px;min-width:300px}
   .narrow{flex:0 1 300px;min-width:260px}
   .muted{color:var(--dim)}
-  .tag{display:inline-block;padding:1px 7px;border-radius:99px;border:1px solid var(--line);
-    font-size:11px;color:var(--dim);margin:0 4px 4px 0}
-  .tag.ok{color:var(--ok);border-color:var(--ok)} .tag.warn{color:var(--warn);border-color:var(--warn)}
-  .tag.bad{color:var(--bad);border-color:var(--bad)} .tag.on{color:#fff;background:var(--accent);border-color:var(--accent)}
-  pre{background:var(--code);padding:10px;border-radius:8px;overflow:auto;font-size:12px;margin:6px 0;
+  .tag{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);
+    font-size:11px;color:var(--dim);margin:0 4px 4px 0;font-weight:550}
+  .tag.ok{color:var(--ok);background:var(--ok-soft);border-color:transparent}
+  .tag.warn{color:var(--warn);background:var(--warn-soft);border-color:transparent}
+  .tag.bad{color:var(--bad);background:var(--bad-soft);border-color:transparent}
+  .tag.on{color:#fff;background:var(--accent);border-color:var(--accent)}
+  pre{background:var(--code);padding:12px;border-radius:10px;overflow:auto;font-size:12px;margin:6px 0;
     white-space:pre-wrap;word-break:break-word}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{color:var(--dim);font-weight:600;white-space:nowrap}
-  tr.click{cursor:pointer} tr.click:hover td{background:var(--code)}
-  .answer{white-space:pre-wrap;min-height:110px}
-  .cite{border-left:3px solid var(--accent);padding:4px 10px;margin:6px 0;background:var(--code);border-radius:0 6px 6px 0}
-  .step{font-size:12px;border-bottom:1px dashed var(--line);padding:4px 0;display:flex;gap:8px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line2);vertical-align:top}
+  th{color:var(--dim);font-weight:600;white-space:nowrap;font-size:11.5px;background:var(--code)}
+  tr:first-child th:first-child{border-top-left-radius:8px} tr:first-child th:last-child{border-top-right-radius:8px}
+  tr.click{cursor:pointer} tr.click:hover td{background:var(--accent-soft)}
+  .answer{white-space:pre-wrap;min-height:140px;line-height:1.7}
+  .cite{border-left:3px solid var(--accent);padding:6px 12px;margin:6px 0;background:var(--code);border-radius:0 8px 8px 0}
+  .step{font-size:12px;border-bottom:1px dashed var(--line);padding:5px 0;display:flex;gap:8px}
   .step b{min-width:92px}
   .warn{color:var(--warn)} .ok{color:var(--ok)} .bad{color:var(--bad)}
-  .scroll{max-height:460px;overflow:auto}
-  .chips button{font-size:12px;padding:4px 9px;border-radius:99px;margin:0 4px 6px 0}
-  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:12px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-  .card .v{font-size:20px;font-weight:650} .card .k{font-size:12px;color:var(--dim)}
+  .scroll{max-height:480px;overflow:auto}
+  .chips button{font-size:12px;padding:4px 11px;border-radius:99px;margin:0 4px 6px 0;background:var(--code);border-color:transparent}
+  .chips button:hover{background:var(--accent-soft);color:var(--accent)}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow)}
+  .card .v{font-size:24px;font-weight:700;letter-spacing:-.5px} .card .k{font-size:12px;color:var(--dim)}
   .form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
   .form input,.form select{min-width:0}
+  .field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);font-weight:550}
+  .field input,.field select{font-weight:400;color:var(--ink)}
   .diff .a{background:var(--add)} .diff .d{background:var(--del)} .diff .h{color:var(--dim)}
   .diff div{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;padding:0 6px}
-  .item{padding:8px 0;border-bottom:1px solid var(--line)}
+  .item{padding:10px;border-bottom:1px solid var(--line2);border-radius:8px}
+  .item.click:hover{background:var(--accent-soft)}
   .item:last-child{border-bottom:none}
   .msg{margin-top:8px;font-size:12.5px}
-  label.inline{display:inline-flex;gap:4px;align-items:center;font-size:12.5px}
+  label.inline{display:inline-flex;gap:6px;align-items:center;font-size:12.5px}
+  .doc-col-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .doc-col-head b{font-size:13px}
+  .pill{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .pill.green{background:var(--ok-soft);color:var(--ok)}
+  .spacer{flex:1}
+  .kbcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:12px}
+  .kbcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;background:var(--panel);transition:border-color .15s,background .15s}
+  .kbcard:hover{border-color:var(--accent)}
+  .kbcard.on{border-color:var(--accent);background:var(--accent-soft)}
+  .kbcard .nm{font-family:ui-monospace,Menlo,monospace;font-weight:700;font-size:13px}
+  .kbcard .ds{font-size:12.5px;color:var(--dim);margin:4px 0 8px;min-height:38px}
+  .kbcard .st{display:flex;gap:12px;font-size:11.5px;color:var(--dim)}
+  .kbcard .st b{color:var(--ink)}
+
+  @media (max-width:900px){
+    body{flex-direction:column}
+    aside{width:100%;flex:none;height:auto;position:static}
+    #tabs{display:flex;flex-wrap:wrap;gap:2px}
+    #tabs .grp{display:none}
+    #tabs button{width:auto}
+    .content{height:auto}
+    main{padding:20px 16px 40px}
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>AI Core 콘솔</h1>
-  <span class="sub">게이트웨이 · 워크플로우 · LLM 운영 관리</span>
-  <span style="flex:1"></span>
-  <label class="sub" for="who">토큰</label>
-  <!-- 토큰은 화면에 박아 두지 않는다. 관리자 토큰을 붙여 넣는다 (이 탭에만 기억) -->
-  <input id="who" type="password" autocomplete="off" placeholder="관리자 토큰" style="width:220px">
-  <span id="whoami" class="sub"></span>
-  <span id="health" class="sub"></span>
-</header>
+<aside>
+  <div class="brand"><div class="logo">AI</div><div><b>AI Core 콘솔</b><span>LLM 게이트웨이 · 운영 관리</span></div></div>
+  <nav id="tabs">
+    <div class="grp">시작</div>
+    <button data-tab="chat" class="on" data-ico="chat">질의 테스트</button>
+    <button data-tab="dash" data-ico="dash">대시보드</button>
 
-<nav id="tabs">
-  <button data-tab="chat" class="on">질의</button>
-  <button data-tab="dash">대시보드</button>
-  <button data-tab="logs">사용 이력</button>
-  <button data-tab="prompts">프롬프트</button>
-  <button data-tab="models">모델</button>
-  <button data-tab="rules">업무 규칙</button>
-  <button data-tab="ml">ML 모델</button>
-  <button data-tab="eval">품질 평가</button>
-  <button data-tab="ft">학습 데이터</button>
-  <button data-tab="flows">워크플로우</button>
-  <button data-tab="kb">지식베이스</button>
-  <button data-tab="sec">보안·운영</button>
-  <button data-tab="changes">변경 이력</button>
-</nav>
+    <div class="grp">지식 · 문서</div>
+    <button data-tab="kb" data-ico="book">지식베이스</button>
 
+    <div class="grp">설계서 자동 작성</div>
+    <button data-tab="tpl" data-ico="layout">문서 양식</button>
+    <button data-tab="train" data-ico="pair">문서 학습 데이터</button>
+
+    <div class="grp">AI 설정</div>
+    <button data-tab="prompts" data-ico="prompt">프롬프트</button>
+    <button data-tab="models" data-ico="cpu">모델</button>
+    <button data-tab="flows" data-ico="flow">워크플로우</button>
+    <button data-tab="rules" data-ico="shield">업무 규칙</button>
+    <button data-tab="ml" data-ico="chart">ML 예측 모델</button>
+
+    <div class="grp">품질 · 학습</div>
+    <button data-tab="eval" data-ico="check">품질 평가</button>
+    <button data-tab="ft" data-ico="download">대화 학습 데이터</button>
+
+    <div class="grp">운영 · 감사</div>
+    <button data-tab="logs" data-ico="list">사용 이력</button>
+    <button data-tab="changes" data-ico="history">변경 이력</button>
+    <button data-tab="sec" data-ico="lock">보안 · 운영</button>
+  </nav>
+  <div class="side-foot">
+    <label for="who">관리자 토큰 <span style="opacity:.7">(이 탭에만 기억)</span></label>
+    <!-- 토큰은 화면에 박아 두지 않는다. 관리자 토큰을 붙여 넣는다 -->
+    <input id="who" type="password" autocomplete="off" placeholder="토큰을 붙여 넣으세요">
+    <span id="whoami"></span>
+    <span id="health"></span>
+  </div>
+</aside>
+
+<div class="content">
 <main>
   <!-- ───────── 질의 ───────── -->
   <section id="tab-chat">
+    <div class="page-head"><div class="page-ico" data-ico="chat"></div><div>
+      <div class="crumb">시작</div><h2>질의 테스트</h2>
+      <p>실제 사용자처럼 질문을 보내 답변, 근거 문서, 워크플로우의 단계별 진행을 한 화면에서 확인합니다. 프롬프트나 문서를 바꾼 뒤 바로 확인할 때 씁니다.</p></div></div>
+    <ol class="guide">
+      <li><b>워크플로우 고르기</b>일반 질문은 rag_qa, 설계서 작성은 design_doc</li>
+      <li><b>질문 입력</b>예시 칩을 누르거나 직접 입력 (설계서는 분석 문서 내용을 붙여 넣기)</li>
+      <li><b>결과 확인</b>오른쪽에서 어떤 문서를 근거로 답했는지 확인</li>
+    </ol>
     <div class="row">
       <div class="col panel">
+        <div class="panel-title"><h3>질문</h3></div>
         <div class="chips" id="samples"></div>
-        <textarea id="q" rows="3" placeholder="질문을 입력하세요"></textarea>
-        <div class="row" style="margin-top:8px;align-items:center">
-          <select id="wf" style="flex:1 1 180px"></select>
+        <textarea id="q" rows="4" placeholder="질문을 입력하세요"></textarea>
+        <div class="row" style="margin-top:10px;align-items:center;gap:8px">
+          <select id="wf" style="flex:1 1 200px"></select>
           <label class="inline sub"><input type="checkbox" id="stream" checked> 스트리밍</label>
-          <button class="primary" id="send">질의</button>
+          <button class="primary" id="send">질의 보내기</button>
           <button id="clear">대화 비우기</button>
         </div>
-        <div style="margin-top:12px">
-          <div class="muted" style="font-size:12px">답변</div>
-          <div class="answer panel" id="answer"></div>
+        <div style="margin-top:16px">
+          <div class="sub" style="font-weight:600;margin-bottom:4px">답변</div>
+          <div class="answer panel" id="answer" style="box-shadow:none;background:var(--code);border-color:transparent"></div>
           <div id="meta" class="sub" style="margin-top:6px"></div>
           <div id="fb" style="margin-top:6px"></div>
         </div>
       </div>
       <div class="col panel">
-        <div class="muted" style="font-size:12px">워크플로우 진행</div>
+        <h3>워크플로우 진행</h3><div class="sub">단계별로 무엇을 했고 얼마나 걸렸는지</div>
         <div id="trace"></div>
-        <div class="muted" style="font-size:12px;margin-top:12px">근거 문서</div>
+        <h3 style="margin-top:16px">근거 문서</h3><div class="sub">답변에 쓰인 지식베이스 문서</div>
         <div id="cites"></div>
-        <details style="margin-top:10px"><summary class="muted">스텝 출력(원본)</summary>
+        <details style="margin-top:12px"><summary class="sub" style="cursor:pointer">스텝 출력(원본) 보기</summary>
           <pre id="outputs" class="scroll"></pre></details>
       </div>
     </div>
@@ -131,59 +245,163 @@
 
   <!-- ───────── 대시보드 ───────── -->
   <section id="tab-dash" hidden>
-    <div id="dash-alerts" style="margin-bottom:10px"></div>
+    <div class="page-head"><div class="page-ico" data-ico="dash"></div><div>
+      <div class="crumb">시작</div><h2>대시보드</h2>
+      <p>호출 수, 실패율, 응답 시간, 사용자 평가를 한눈에 봅니다. 문제가 생기면 위쪽에 알림이 뜹니다.</p></div></div>
+    <div id="dash-alerts" style="margin-bottom:12px"></div>
     <div class="cards" id="dash-cards"></div>
     <div class="row">
-      <div class="col panel"><h3>프롬프트·모델별 품질</h3><div class="scroll"><table id="dash-quality"></table></div></div>
-      <div class="col panel"><h3>최근 변경</h3><div id="dash-changes"></div></div>
+      <div class="col panel"><h3>프롬프트·모델별 품질</h3><div class="sub">어느 조합의 평가가 좋은지 비교</div><div class="scroll"><table id="dash-quality"></table></div></div>
+      <div class="col panel"><h3>최근 변경</h3><div class="sub">누가 무엇을 바꿨는지</div><div id="dash-changes"></div></div>
     </div>
   </section>
 
-  <!-- ───────── 사용 이력 ───────── -->
-  <section id="tab-logs" hidden>
+  <!-- ───────── 지식베이스 ───────── -->
+  <section id="tab-kb" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="book"></div><div>
+      <div class="crumb">지식 · 문서</div><h2>지식베이스</h2>
+      <p>AI가 답하거나 문서를 쓸 때 <b>찾아보는 자료</b>입니다. 문서는 용도별 <b>지식베이스</b>로 묶이고, 사용자는 <b>자기 역할에 허용된 지식베이스만</b> 검색합니다. 챗봇, 설계서 작성 등 모든 서비스가 같이 씁니다.</p></div></div>
+    <ol class="guide">
+      <li><b>지식베이스 고르기</b>아래 카드에서 용도와 볼 수 있는 역할을 확인</li>
+      <li><b>파일 올리기</b>Word·PDF·Excel·PowerPoint·Markdown·텍스트. HWP는 Word/PDF로 저장 후</li>
+      <li><b>변환 결과 다듬기</b>장마다 <code>## 제목</code>을 두면 검색이 정확해집니다</li>
+      <li><b>저장</b>배포 없이 바로 검색에 들어갑니다. 질의 테스트의 근거 문서로 확인</li>
+    </ol>
+
+    <div class="panel">
+      <div class="panel-title"><h3>지식베이스 목록</h3><span class="spacer"></span><button id="reload-all" class="sm">재색인 + 설정 다시 읽기</button></div>
+      <div class="sub">카드를 누르면 아래 올리기 칸의 지식베이스가 그것으로 바뀝니다. 새 지식베이스는 <code>data/users.yaml</code>의 <code>all_kbs</code>, 역할별 <code>kbs</code>, <code>kb_info</code>에 추가한 뒤 배포합니다.</div>
+      <div id="kblist" class="kbcards"></div>
+    </div>
+
+    <div class="row">
+      <div class="col panel">
+        <div class="panel-title"><span class="num">1</span><h3>문서 올리기</h3></div>
+        <div class="form"><input type="file" id="kd-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="flex:1"></div>
+        <div class="form">
+          <label class="field">지식베이스<select id="kd-kb" style="min-width:170px"><option value="kb_design">kb_design</option></select></label>
+          <label class="field">문서 ID<input id="kd-id" placeholder="예: DSN-002" style="width:150px"></label>
+          <label class="field" style="flex:1 1 200px">제목<input id="kd-title" placeholder="예: 회원관리 상세설계서"></label>
+        </div>
+        <div class="sub" id="kd-kb-desc" style="margin:-4px 0 8px"></div>
+        <textarea id="kd-body" rows="16" placeholder="파일을 고르면 변환 결과가 여기 나옵니다. 고친 뒤 저장하세요"></textarea>
+        <div class="form" style="margin-top:10px">
+          <button class="primary" id="kd-save">저장하고 바로 검색 반영</button>
+          <button id="kd-new">새로 쓰기</button>
+          <span class="msg" id="kd-msg"></span>
+        </div>
+      </div>
+      <div class="col panel">
+        <div class="panel-title"><span class="num">2</span><h3>콘솔에서 올린 문서</h3></div>
+        <div class="sub">DB에 저장된 문서입니다. 누르면 왼쪽에서 고칠 수 있습니다. 배포 파일(<code>data/docs</code>) 문서는 이미지를 새로 만들 때만 바뀝니다.</div>
+        <div id="kd-list" class="scroll"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 문서 양식 ───────── -->
+  <section id="tab-tpl" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="layout"></div><div>
+      <div class="crumb">설계서 자동 작성 · 1단계</div><h2>문서 양식</h2>
+      <p>AI가 만드는 설계서의 <b>목차와 표 구성</b>을 회사 양식으로 바꿉니다. 프롬프트의 <code>[양식]</code> 구역만 교체해 새 버전을 만들고, 나머지 작성 규칙은 그대로 둡니다.</p></div></div>
+    <ol class="guide">
+      <li><b>양식 파일 고르기</b>회사 설계서 템플릿 (Word·Excel 등)</li>
+      <li><b>예시 내용 지우기</b>목차·표 머리만 남기세요. 내용이 길면 AI가 그대로 베낍니다</li>
+      <li><b>새 버전 만들기</b>"바로 적용"을 끄면 프롬프트 메뉴에서 비교 후 적용할 수 있습니다</li>
+    </ol>
+    <div class="callout warn"><b>지식베이스와 차이</b><span>양식은 <b>"어떤 칸을 채울지(목차)"</b>, 지식베이스의 <code>kb_design</code>은 <b>"어떻게 채울지(작성 표준·잘 쓴 예시)"</b>입니다. 둘 다 있어야 설계서가 잘 나옵니다.</span>
+      <span class="spacer"></span><button class="sm" id="tp-go-kb" style="white-space:nowrap">kb_design 문서 올리러 가기 →</button></div>
     <div class="panel">
       <div class="form">
-        <input id="lf-user" placeholder="사용자 ID" style="width:120px">
-        <select id="lf-wf"><option value="">워크플로우 전체</option></select>
-        <input id="lf-since" type="date" title="시작일"> ~ <input id="lf-until" type="date" title="종료일">
-        <input id="lf-q" placeholder="질문·답변 검색어" style="width:160px">
-        <input id="lf-prompt" placeholder="프롬프트 (예: answer/v2)" style="width:170px">
-        <select id="lf-score"><option value="">평가 전체</option><option value="1">👍 받은 것</option><option value="-1">👎 받은 것</option></select>
-        <label class="inline"><input type="checkbox" id="lf-deg"> 폴백만</label>
-        <button class="primary" id="lf-go">검색</button>
-        <button id="lf-csv">CSV 내려받기</button>
+        <label class="field">적용할 프롬프트 <span style="font-weight:400">([양식] 구역이 있는 것만)</span><select id="tp-name"><option value="design_doc">design_doc (설계서)</option></select></label>
+        <label class="field" style="flex:1">양식 파일<input type="file" id="tp-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt"></label>
       </div>
-      <div class="sub" id="lf-info"></div>
-      <div class="scroll" style="margin-top:6px"><table id="logs"></table></div>
-      <div class="form" style="margin-top:8px"><button id="lf-prev" class="sm">◀ 이전</button><button id="lf-next" class="sm">다음 ▶</button></div>
-    </div>
-    <div class="panel" id="log-detail" style="margin-top:12px" hidden></div>
-  </section>
-
-  <!-- ───────── 프롬프트 ───────── -->
-  <section id="tab-prompts" hidden>
-    <details class="panel" style="margin-bottom:12px"><summary><b>양식 올리기</b> <span class="sub">— 회사 문서 양식으로 프롬프트의 [양식] 구역만 바꿔 새 버전을 만듭니다</span></summary>
+      <textarea id="tp-body" rows="18" placeholder="양식 파일을 고르거나 목차를 직접 적으세요&#10;&#10;예)&#10;1. 개요&#10;2. 화면 설계 (화면ID | 화면명 | 설명)&#10;3. 기능 설계 ..."></textarea>
       <div class="form" style="margin-top:10px">
-        <select id="tp-name"><option value="design_doc">design_doc (설계서)</option></select>
-        <input type="file" id="tp-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
-        <span class="sub">목차·표 머리만 남기고 예시 내용은 지우는 게 좋습니다 (길면 모델이 내용을 베낍니다)</span>
-      </div>
-      <textarea id="tp-body" rows="12" placeholder="양식 파일을 고르거나 목차를 직접 적으세요"></textarea>
-      <div class="form" style="margin-top:8px">
         <input id="tp-note" placeholder="메모 (예: 2027 표준 양식)" style="flex:1 1 240px">
         <label class="inline"><input type="checkbox" id="tp-activate"> 바로 적용</label>
         <button class="primary" id="tp-save">새 버전 만들기</button>
         <span class="msg" id="tp-msg"></span>
       </div>
-    </details>
+    </div>
+  </section>
+
+  <!-- ───────── 문서 학습 데이터 ───────── -->
+  <section id="tab-train" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="pair"></div><div>
+      <div class="crumb">설계서 자동 작성 · 2단계 (선택)</div><h2>문서 학습 데이터</h2>
+      <p><b>분석서(입력) → 설계서(정답)</b> 짝을 모읍니다. 전용 모델을 파인튜닝(LoRA)할 때 쓰는 자료입니다. 지식베이스(kb_design)와 양식만으로 품질이 부족할 때 진행하세요.</p></div></div>
+    <ol class="guide">
+      <li><b>짝 만들기</b>분석서 파일과 그에 맞는 설계서 파일을 올리거나, "AI 초안 만들기" 후 고치기</li>
+      <li><b>검토</b>개인정보·고객사명 제거, 내용 확인 후 "검토완료"</li>
+      <li><b>학습용/평가용 나누기</b>10건 중 1~2건은 평가용으로</li>
+      <li><b>JSONL 내려받기</b>검토완료만 학습 파일에 들어갑니다</li>
+    </ol>
+    <div class="callout warn"><b>주의</b><span>학습한 모델은 학습 데이터를 그대로 말할 수 있습니다. 개인정보·고객사명은 반드시 지우고 저장하세요.</span></div>
     <div class="row">
-      <div class="narrow panel"><h3>프롬프트</h3><div id="plist"></div></div>
+      <div class="narrow panel">
+        <div class="form">
+          <select id="tr-task" style="flex:1"><option value="design_doc">design_doc (분석서 → 설계서)</option></select>
+        </div>
+        <div class="form">
+          <select id="tr-filter" style="flex:1"><option value="">전체</option><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select>
+          <button id="tr-reload" class="sm">새로고침</button>
+        </div>
+        <div id="tr-counts" class="sub" style="margin-bottom:6px"></div>
+        <button id="tr-new" class="primary" style="width:100%;margin-bottom:8px">+ 새 학습 데이터</button>
+        <div id="tr-list" class="scroll"></div>
+        <div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">
+          <div class="sub" style="margin-bottom:6px">검토완료만 내보냅니다</div>
+          <div class="form"><button id="tr-exp-train" style="flex:1">학습용 JSONL</button><button id="tr-exp-eval" style="flex:1">평가용 JSONL</button></div>
+        </div>
+      </div>
+      <div class="col panel" id="tr-edit">
+        <div class="form">
+          <label class="field" style="flex:1 1 260px">제목<input id="tr-title" placeholder="예: OO 프로젝트 회원관리"></label>
+          <label class="field">구분<select id="tr-split"><option value="TRAIN">학습용</option><option value="EVAL">평가용</option></select></label>
+          <label class="field">상태<select id="tr-status"><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select></label>
+        </div>
+        <div class="two">
+          <div>
+            <div class="doc-col-head"><span class="pill">입력</span><b>분석서</b></div>
+            <input type="file" id="tr-src-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="width:100%;margin-bottom:6px">
+            <textarea id="tr-src" rows="18"></textarea>
+            <div class="sub" id="tr-src-pii"></div>
+          </div>
+          <div>
+            <div class="doc-col-head"><span class="pill green">정답</span><b>설계서</b><span class="spacer"></span>
+              <button class="sm" id="tr-ai" title="입력 문서로 AI 초안을 만들어 정답 칸에 넣습니다. 고친 뒤 저장하면 'AI 초안을 고친 것'으로 기록됩니다">✨ AI 초안 만들기</button></div>
+            <input type="file" id="tr-tgt-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="width:100%;margin-bottom:6px">
+            <textarea id="tr-tgt" rows="18"></textarea>
+            <div class="sub" id="tr-tgt-pii"></div>
+          </div>
+        </div>
+        <div class="form" style="margin-top:10px">
+          <input id="tr-note" placeholder="검토 메모" style="flex:1 1 240px">
+          <button class="primary" id="tr-save">저장</button>
+          <button class="danger" id="tr-del">삭제</button>
+          <span class="msg" id="tr-msg"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 프롬프트 ───────── -->
+  <section id="tab-prompts" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="prompt"></div><div>
+      <div class="crumb">AI 설정</div><h2>프롬프트</h2>
+      <p>AI에게 주는 지시문을 버전별로 관리합니다. 새 버전을 만들고, 이전 버전과 비교하고, 적용·되돌리기를 할 수 있습니다. 바꾸기 전후에는 <b>품질 평가</b>로 점수를 확인하세요.</p></div></div>
+    <div class="row">
+      <div class="narrow panel"><h3>프롬프트 목록</h3><div class="sub">누르면 버전과 내용을 봅니다</div><div id="plist"></div></div>
       <div class="col panel" id="pview"><span class="muted">왼쪽에서 프롬프트를 고르세요</span></div>
     </div>
   </section>
 
   <!-- ───────── 모델 ───────── -->
   <section id="tab-models" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="cpu"></div><div>
+      <div class="crumb">AI 설정</div><h2>모델</h2>
+      <p>답변·분류·요약·이미지 같은 용도마다 어떤 LLM 모델을 쓸지 정합니다. GPU 서버와 로컬 전환은 서버 설정 <code>AICORE_GPU_YN</code>(Y/N)으로 합니다.</p></div></div>
     <div class="row">
       <div class="col panel">
         <h3>용도별 모델 (라우팅)</h3>
@@ -195,22 +413,36 @@
     </div>
   </section>
 
+  <!-- ───────── 워크플로우 ───────── -->
+  <section id="tab-flows" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="flow"></div><div>
+      <div class="crumb">AI 설정</div><h2>워크플로우</h2>
+      <p>질문이 들어왔을 때 처리 순서(문서 검색 → 분류 → LLM 호출 등)를 정의한 파일입니다. 여기서는 내용을 확인만 하고, 수정은 코드 배포로 합니다.</p></div></div>
+    <div class="row">
+      <div class="narrow panel"><h3>워크플로우 목록</h3><div id="flist"></div></div>
+      <div class="col panel"><h3>정의 (YAML)</h3><pre id="fbody" class="scroll">워크플로우를 고르세요</pre></div>
+    </div>
+  </section>
+
   <!-- ───────── 업무 규칙 ───────── -->
   <section id="tab-rules" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="shield"></div><div>
+      <div class="crumb">AI 설정</div><h2>업무 규칙</h2>
+      <p><b>입출력 정책</b>은 모든 요청에 적용됩니다(금칙어 차단, 개인정보 가림, 문구 덧붙임, 기록). <b>판단 규칙</b>은 워크플로우의 <code>rule</code> 스텝이 조건에 따라 결과를 정할 때 씁니다. 우선순위 숫자가 작은 것부터 봅니다.</p></div></div>
     <div class="row">
       <div class="col panel">
         <div class="form">
           <select id="r-kind"><option value="">전체</option><option value="guard">입출력 정책</option><option value="decision">판단 규칙</option></select>
+          <span class="spacer"></span>
           <button id="r-new-guard">+ 입출력 정책</button><button id="r-new-dec">+ 판단 규칙</button>
         </div>
-        <div class="sub">입출력 정책은 모든 요청에 적용(차단·가림·덧붙임·기록), 판단 규칙은 워크플로우의 <code>rule</code> 스텝이 씁니다. 우선순위 숫자가 작은 것부터 봅니다.</div>
         <div class="scroll" style="margin-top:6px"><table id="r-table"></table></div>
       </div>
       <div class="col panel" id="r-view"><span class="muted">규칙을 고르거나 새로 만드세요</span></div>
     </div>
-    <div class="row" style="margin-top:12px">
+    <div class="row">
       <div class="col panel">
-        <h3>시험해 보기 <span class="sub">저장된 규칙을 바꾸지 않습니다</span></h3>
+        <h3>시험해 보기</h3><div class="sub">저장된 규칙을 바꾸지 않고 결과만 봅니다</div>
         <div class="form">
           <select id="rt-mode"><option value="input">입력 정책</option><option value="output">출력 정책</option><option value="decision">판단 규칙</option></select>
           <input id="rt-wf" value="rag_qa" placeholder="워크플로우" style="width:130px">
@@ -220,15 +452,18 @@
         <textarea id="rt-text" rows="4" placeholder="정책: 검사할 글 / 판단 규칙: 입력값 JSON 예) {&quot;price&quot;: 0, &quot;category&quot;: &quot;FOOD&quot;}"></textarea>
         <div id="rt-out"></div>
       </div>
-      <div class="col panel"><h3>최근 적중</h3><div class="scroll"><table id="r-hits"></table></div></div>
+      <div class="col panel"><h3>최근 적중</h3><div class="sub">실제 요청에서 규칙이 걸린 기록</div><div class="scroll"><table id="r-hits"></table></div></div>
     </div>
   </section>
 
   <!-- ───────── ML 모델 ───────── -->
   <section id="tab-ml" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="chart"></div><div>
+      <div class="crumb">AI 설정</div><h2>ML 예측 모델</h2>
+      <p>LLM이 아닌 숫자 예측 모델(예: 중고 시세)을 관리합니다. 버전별 정확도를 비교하고 적용할 버전을 고릅니다.</p></div></div>
     <div class="row">
       <div class="narrow panel"><h3>예측 모델</h3><div id="ml-list"></div>
-        <details style="margin-top:10px"><summary class="sub">+ 새 모델 등록</summary>
+        <details style="margin-top:12px"><summary class="sub" style="cursor:pointer">+ 새 모델 등록</summary>
           <textarea id="ml-new" rows="9">{
   "name": "new_model",
   "description": "설명",
@@ -244,10 +479,13 @@
 
   <!-- ───────── 품질 평가 ───────── -->
   <section id="tab-eval" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="check"></div><div>
+      <div class="crumb">품질 · 학습</div><h2>품질 평가</h2>
+      <p>미리 정해 둔 질문(골든셋)을 돌려 답변 점수를 매깁니다. 프롬프트나 모델을 바꾸기 <b>전후로 실행</b>해 점수가 떨어지지 않았는지 확인하세요.</p></div></div>
     <div class="row">
       <div class="col panel">
         <h3>골든 질문셋 실행</h3>
-        <div class="sub">프롬프트를 바꾸기 전후로 돌려 점수가 떨어지지 않았는지 봅니다. 아래에서 버전을 고르면 <b>이번 실행만</b> 그 버전으로 돌립니다(적용 버전은 그대로).</div>
+        <div class="sub">아래에서 버전을 고르면 <b>이번 실행만</b> 그 버전으로 돌립니다(적용 버전은 그대로).</div>
         <div id="ev-sets" style="margin-top:8px"></div>
         <div class="form" id="ev-pins" style="margin-top:8px"></div>
         <div id="ev-result" style="margin-top:8px"></div>
@@ -255,61 +493,21 @@
       <div class="col panel">
         <h3>실행 기록</h3>
         <div class="scroll"><table id="ev-runs"></table></div>
-        <h3 style="margin-top:14px">사용자 평가가 나쁜 응답</h3>
+        <h3 style="margin-top:16px">사용자 평가가 나쁜 응답</h3>
         <div class="sub">사용 이력에서 👎 받은 응답만 모아 봅니다.</div>
-        <button id="ev-bad" style="margin-top:6px">👎 응답 보기</button>
+        <button id="ev-bad">👎 응답 보기</button>
       </div>
     </div>
   </section>
 
-  <!-- ───────── 학습 데이터 ───────── -->
+  <!-- ───────── 대화 학습 데이터 ───────── -->
   <section id="tab-ft" hidden>
-    <div class="panel" style="margin-bottom:12px">
-      <h3>문서 학습 데이터 <span class="sub">입력 문서(분석서) → 정답 문서(설계서) 짝. 검토완료만 학습에 씁니다</span></h3>
-      <div class="form">
-        <select id="tr-task"><option value="design_doc">design_doc (분석서 → 설계서)</option></select>
-        <select id="tr-filter"><option value="">전체</option><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select>
-        <button id="tr-reload" class="sm">새로고침</button>
-        <span id="tr-counts" class="sub"></span>
-        <span style="flex:1"></span>
-        <button id="tr-exp-train">학습용 JSONL</button>
-        <button id="tr-exp-eval">평가용 JSONL</button>
-      </div>
-      <div class="row">
-        <div class="narrow"><div id="tr-list" class="scroll"></div><button id="tr-new" style="margin-top:8px">+ 새 학습 데이터</button></div>
-        <div class="col" id="tr-edit">
-          <div class="form">
-            <input id="tr-title" placeholder="제목 (예: OO 프로젝트 회원관리)" style="flex:1 1 240px">
-            <select id="tr-split"><option value="TRAIN">학습용</option><option value="EVAL">평가용</option></select>
-            <select id="tr-status"><option value="DRAFT">검토 전</option><option value="APPROVED">검토완료</option><option value="EXCLUDED">제외</option></select>
-          </div>
-          <div class="row">
-            <div class="col">
-              <div class="form"><b>입력 (분석서)</b><input type="file" id="tr-src-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt"></div>
-              <textarea id="tr-src" rows="16"></textarea>
-              <div class="sub" id="tr-src-pii"></div>
-            </div>
-            <div class="col">
-              <div class="form"><b>정답 (설계서)</b><input type="file" id="tr-tgt-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
-                <button class="sm" id="tr-ai" title="입력 문서로 AI 초안을 만들어 정답 칸에 넣습니다. 고친 뒤 저장하면 'AI 초안을 고친 것'으로 기록됩니다">AI 초안 만들기</button></div>
-              <textarea id="tr-tgt" rows="16"></textarea>
-              <div class="sub" id="tr-tgt-pii"></div>
-            </div>
-          </div>
-          <div class="form" style="margin-top:8px">
-            <input id="tr-note" placeholder="검토 메모" style="flex:1 1 240px">
-            <button class="primary" id="tr-save">저장</button>
-            <button class="danger" id="tr-del">삭제</button>
-            <span class="msg" id="tr-msg"></span>
-          </div>
-          <div class="sub">개인정보·고객사명은 지우고 저장하세요. 학습한 모델은 학습 데이터를 그대로 말할 수 있습니다.</div>
-        </div>
-      </div>
-    </div>
+    <div class="page-head"><div class="page-ico" data-ico="download"></div><div>
+      <div class="crumb">품질 · 학습</div><h2>대화 학습 데이터</h2>
+      <p>사용자가 👍 평가한 질문·답변을 대화 형식(JSONL)으로 내보냅니다. 챗봇 답변 품질을 높이는 파인튜닝용입니다. 설계서용 학습 데이터는 <b>문서 학습 데이터</b> 메뉴에 있습니다.</p></div></div>
+    <div class="callout info"><b>개인정보</b><span>이력에 저장된 값이라 이미 가려져 있습니다. 그래도 학습에 쓰기 전에 사람이 한 번 검토하세요.</span></div>
     <div class="panel">
-      <h3>파인튜닝 학습 데이터 내보내기</h3>
-      <div class="sub">사용자가 👍 평가한 질문·답변을 대화 형식(JSONL)으로 내보냅니다. 이력에 저장된 값이라 <b>개인정보는 이미 가려져</b> 있습니다. 학습에 쓰기 전에 사람이 한 번 검토하세요.</div>
-      <div class="form" style="margin-top:10px">
+      <div class="form">
         <select id="ft-wf"><option value="">워크플로우 전체</option></select>
         <button id="ft-preview">미리보기</button>
         <button class="primary" id="ft-export">JSONL 내려받기</button>
@@ -318,62 +516,35 @@
     </div>
   </section>
 
-  <!-- ───────── 워크플로우 ───────── -->
-  <section id="tab-flows" hidden>
-    <div class="row">
-      <div class="narrow panel"><div id="flist"></div></div>
-      <div class="col panel"><pre id="fbody" class="scroll">워크플로우를 고르세요</pre></div>
-    </div>
-  </section>
-
-  <!-- ───────── 지식베이스 ───────── -->
-  <section id="tab-kb" hidden>
-    <div class="row">
-      <div class="col panel">
-        <h3>참고 문서 올리기</h3>
-        <div class="sub">Word·PDF·Excel·PowerPoint·Markdown·텍스트 파일을 Markdown 으로 바꿔 저장합니다. 저장하면 <b>배포 없이 바로</b> 검색에 들어갑니다.
-          HWP 는 한글에서 Word/PDF 로 저장해 올리세요. <b>## 제목</b> 단위로 잘려 검색되니 장마다 ## 제목을 두면 좋습니다.</div>
-        <div class="form" style="margin-top:10px">
-          <input type="file" id="kd-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt">
-        </div>
-        <div class="form">
-          <input id="kd-kb" list="kd-kbs" placeholder="지식베이스 (kb_design)" value="kb_design" style="width:170px">
-          <datalist id="kd-kbs"><option value="kb_design"><option value="kb_dangdang"><option value="kb_public"><option value="kb_ops"></datalist>
-          <input id="kd-id" placeholder="문서 ID (예: DSN-002)" style="width:170px">
-          <input id="kd-title" placeholder="제목" style="flex:1 1 200px">
-        </div>
-        <textarea id="kd-body" rows="14" placeholder="파일을 고르면 변환 결과가 여기 나옵니다. 고친 뒤 저장하세요"></textarea>
-        <div class="form" style="margin-top:8px">
-          <button class="primary" id="kd-save">저장 (바로 검색 반영)</button>
-          <button id="kd-new">새로 쓰기</button>
-          <span class="msg" id="kd-msg"></span>
-        </div>
+  <!-- ───────── 사용 이력 ───────── -->
+  <section id="tab-logs" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="list"></div><div>
+      <div class="crumb">운영 · 감사</div><h2>사용 이력</h2>
+      <p>누가 언제 무엇을 물었고 어떤 답을 받았는지 검색합니다. 행을 누르면 단계별 상세가 열립니다. 개인정보는 저장 시점에 가려집니다.</p></div></div>
+    <div class="panel">
+      <div class="form">
+        <input id="lf-user" placeholder="사용자 ID" style="width:120px">
+        <select id="lf-wf"><option value="">워크플로우 전체</option></select>
+        <input id="lf-since" type="date" title="시작일"> ~ <input id="lf-until" type="date" title="종료일">
+        <input id="lf-q" placeholder="질문·답변 검색어" style="width:160px">
+        <input id="lf-prompt" placeholder="프롬프트 (예: answer/v2)" style="width:170px">
+        <select id="lf-score"><option value="">평가 전체</option><option value="1">👍 받은 것</option><option value="-1">👎 받은 것</option></select>
+        <label class="inline"><input type="checkbox" id="lf-deg"> 폴백만</label>
+        <button class="primary" id="lf-go">검색</button>
+        <button id="lf-csv">CSV 내려받기</button>
       </div>
-      <div class="col panel">
-        <h3>올린 문서</h3>
-        <div id="kd-list" class="scroll"></div>
-        <h3 style="margin-top:14px">지식베이스별 색인</h3>
-        <button id="reload-all" class="sm">문서 재색인 + 설정 다시 읽기</button>
-        <div id="kblist" style="margin-top:8px"></div>
-        <div class="sub" style="margin-top:6px">배포 파일(data/docs) 문서는 이미지와 함께 바뀝니다. 여기서 올린 문서는 DB 에 저장됩니다.</div>
-      </div>
+      <div class="sub" id="lf-info"></div>
+      <div class="scroll" style="margin-top:6px"><table id="logs"></table></div>
+      <div class="form" style="margin-top:10px"><button id="lf-prev" class="sm">◀ 이전</button><button id="lf-next" class="sm">다음 ▶</button></div>
     </div>
-  </section>
-
-  <!-- ───────── 보안·운영 ───────── -->
-  <section id="tab-sec" hidden>
-    <div class="row">
-      <div class="col panel"><h3>보안 설정 상태</h3><div class="sub">값은 서버 설정(환경변수·Secret)에서 바꿉니다. 여기서는 켜졌는지만 보여 줍니다.</div><div id="sec-body"></div></div>
-      <div class="col panel"><h3>운영 알림</h3><div id="sec-alerts"></div>
-        <h3 style="margin-top:14px">보관 기간 정리</h3>
-        <div class="sub" id="sec-ret"></div>
-        <button id="sec-purge" class="danger" style="margin-top:6px">지금 정리</button><div class="msg" id="sec-purge-msg"></div>
-      </div>
-    </div>
+    <div class="panel" id="log-detail" style="margin-top:16px" hidden></div>
   </section>
 
   <!-- ───────── 변경 이력 ───────── -->
   <section id="tab-changes" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="history"></div><div>
+      <div class="crumb">운영 · 감사</div><h2>변경 이력</h2>
+      <p>프롬프트, 모델, 규칙, 문서, 학습 데이터 등 콘솔에서 바꾼 모든 내역을 시간순으로 봅니다.</p></div></div>
     <div class="panel">
       <div class="form">
         <select id="ch-kind"><option value="">전체</option><option value="prompt">프롬프트</option>
@@ -384,7 +555,23 @@
       <table id="ch-table"></table>
     </div>
   </section>
+
+  <!-- ───────── 보안·운영 ───────── -->
+  <section id="tab-sec" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="lock"></div><div>
+      <div class="crumb">운영 · 감사</div><h2>보안 · 운영</h2>
+      <p>보안 설정이 켜져 있는지, 운영 알림이 있는지 확인하고 보관 기간이 지난 이력을 정리합니다. 설정값 자체는 서버(ConfigMap·Secret)에서 바꿉니다.</p></div></div>
+    <div class="row">
+      <div class="col panel"><h3>보안 설정 상태</h3><div class="sub">켜졌는지만 보여 줍니다</div><div id="sec-body"></div></div>
+      <div class="col panel"><h3>운영 알림</h3><div id="sec-alerts"></div>
+        <h3 style="margin-top:16px">보관 기간 정리</h3>
+        <div class="sub" id="sec-ret"></div>
+        <button id="sec-purge" class="danger" style="margin-top:6px">지금 정리</button><div class="msg" id="sec-purge-msg"></div>
+      </div>
+    </div>
+  </section>
 </main>
+</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -394,6 +581,7 @@ const ts = v => (v||'').slice(0,19).replace('T',' ');
 let lastRequestId = null;
 
 async function api(path, opt={}){
+  if(!$('#who').value.trim()) throw new Error('왼쪽 아래 "관리자 토큰" 칸에 토큰을 넣어 주세요');
   const r = await fetch(path, {...opt, headers:{...H(), ...(opt.headers||{})}});
   if(!r.ok){
     let msg = r.status === 403 ? '관리자 토큰이 필요합니다' : r.status === 401 ? '토큰을 확인하세요' : '';
@@ -415,13 +603,37 @@ async function download(path, filename){
 /* ───────── 탭 ───────── */
 const LOADERS = {dash:loadDash, logs:()=>loadLogs(0), prompts:loadPrompts, models:loadModels,
                  rules:loadRules, ml:loadMl, sec:loadSec,
-                 eval:loadEval, ft:loadFt, flows:loadFlows, kb:loadKb, changes:loadChanges};
+                 eval:loadEval, ft:loadFt, train:loadPairs, flows:loadFlows, kb:loadKb, changes:loadChanges};
 function showTab(name){
+  if(!document.getElementById('tab-'+name)) name = 'chat';
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
   document.querySelectorAll('main > section').forEach(s=>s.hidden = s.id !== 'tab-'+name);
+  if(location.hash !== '#'+name) history.replaceState(null, '', '#'+name);  // 새로고침해도 같은 메뉴
+  document.querySelector('.content').scrollTop = 0;
   (LOADERS[name]||(()=>{}))();
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+/* 메뉴·제목 아이콘 (lucide 계열 선 아이콘) */
+const ICO = {
+  chat:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  dash:'<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M20 17v4H6.5A2.5 2.5 0 0 1 4 18.5"/>',
+  layout:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+  pair:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  prompt:'<path d="m4 17 6-6-6-6M12 19h8"/>',
+  cpu:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
+  flow:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6"/>',
+  shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  chart:'<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+  check:'<path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="m22 4-10 10-3-3"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  history:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
+  lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+};
+document.querySelectorAll('[data-ico]').forEach(el=>el.insertAdjacentHTML('afterbegin',
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[el.dataset.ico]||''}</svg>`));
 
 /* ───────── 질의 ───────── */
 const SAMPLES = ['룰렛은 하루에 몇 번 돌릴 수 있어요?','비밀번호 규칙이 어떻게 되나요?',
@@ -994,7 +1206,7 @@ $('#ev-bad').onclick = () => { $('#lf-score').value='-1'; showTab('logs'); };
 
 /* ───────── 학습 데이터 ───────── */
 function ftQuery(){ const p = new URLSearchParams({min_score:'1'}); if($('#ft-wf').value) p.set('workflow',$('#ft-wf').value); return p; }
-async function loadFt(){ $('#ft-out').innerHTML = ''; loadPairs(); }
+async function loadFt(){ $('#ft-out').innerHTML = ''; }
 $('#ft-preview').onclick = async () => {
   try{
     const j = await api('/admin/api/finetune/preview?'+ftQuery());
@@ -1033,11 +1245,29 @@ const piiText = k => (k && k.length) ? ` <span class="warn">⚠ 개인정보 의
 
 /* ───────── 지식베이스 ───────── */
 let kdFile = null;
+let kbCat = [];
+function renderKbCards(){
+  const sel = $('#kd-kb').value, c0 = kbCat.find(c=>c.kb===sel);
+  $('#kd-kb-desc').textContent = c0 ? (c0.desc || '설명 없음') + (c0.roles.length ? ` · 검색 가능: ${c0.roles.join(', ')}` : '') : '';
+  $('#kblist').innerHTML = kbCat.map(c=>`<div class="kbcard${c.kb===sel?' on':''}" data-kb="${esc(c.kb)}">
+      <div class="nm">${esc(c.kb)} ${c.unregistered?'<span class="tag warn">users.yaml 미등록</span>':''}</div>
+      <div class="ds">${esc(c.desc || '설명 없음')}</div>
+      <div class="st"><span>색인 <b>${c.chunks}</b>조각</span><span>콘솔 문서 <b>${c.uploaded}</b>건</span></div>
+      <div style="margin-top:6px">${c.roles.map(r=>`<span class="tag">${esc(r)}</span>`).join('') || '<span class="sub">검색 가능한 역할 없음</span>'}</div>
+    </div>`).join('') || '<span class="muted">등록된 지식베이스가 없습니다</span>';
+  $('#kblist').querySelectorAll('[data-kb]').forEach(el=>el.onclick=()=>{
+    if(!kbCat.find(c=>c.kb===el.dataset.kb)?.unregistered){ $('#kd-kb').value = el.dataset.kb; renderKbCards(); }
+  });
+}
+$('#kd-kb').onchange = renderKbCards;
+$('#tp-go-kb').onclick = () => { showTab('kb'); $('#kd-kb').value = 'kb_design'; };
 async function loadKb(){
   try{
-    const kb = await api('/admin/api/kb');
-    $('#kblist').innerHTML = Object.entries(kb).map(([k,v])=>`<div><b>${esc(k)}</b> <span class="muted">${v} 청크</span></div>`).join('')
-      || '<span class="muted">외부 RAG 제품 모드에서는 비어 있습니다</span>';
+    kbCat = await api('/admin/api/kb/catalog');
+    const cur = $('#kd-kb').value;
+    $('#kd-kb').innerHTML = kbCat.filter(c=>!c.unregistered).map(c=>`<option>${esc(c.kb)}</option>`).join('');
+    $('#kd-kb').value = kbCat.some(c=>c.kb===cur) ? cur : 'kb_design';
+    renderKbCards();
   }catch(e){ fail($('#kblist'), e); }
   try{
     const j = await api('/admin/api/kb/docs');
@@ -1050,7 +1280,7 @@ async function loadKb(){
     $('#kd-list').querySelectorAll('[data-d]').forEach(tr=>tr.onclick=async ev=>{
       if(ev.target.dataset.del) return;
       const d = await api('/admin/api/kb/docs/'+encodeURIComponent(tr.dataset.d));
-      $('#kd-id').value = d.doc_id; $('#kd-kb').value = d.kb; $('#kd-title').value = d.title; $('#kd-body').value = d.content;
+      $('#kd-id').value = d.doc_id; $('#kd-kb').value = d.kb; renderKbCards(); $('#kd-title').value = d.title; $('#kd-body').value = d.content;
       kdFile = d.file_name; $('#kd-msg').innerHTML = `<span class="muted">${esc(d.doc_id)} 를 고치는 중</span>`;
     });
     $('#kd-list').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
@@ -1185,10 +1415,11 @@ async function loadChanges(){
 $('#ch-go').onclick = loadChanges;
 
 (async()=>{
+  showTab(location.hash.slice(1) || 'chat');
   loadMyWorkflows();
   try{
     const j = await (await fetch('/readyz')).json();
-    $('#health').innerHTML = `<span class="tag ${j.llm.ok?'ok':'warn'}">LLM ${esc(j.llm.mode)}${j.llm.breaker_open?' · 차단중':''}</span>
+    $('#health').innerHTML = `<span class="tag ${j.llm.ok?'ok':'warn'}">LLM ${esc(j.llm.target||j.llm.mode)} ${j.llm.ok?'연결됨':'응답 없음'}${j.llm.breaker_open?' · 차단중':''}</span>
       <span class="tag">RAG ${esc(j.rag.mode)} · ${esc(j.rag.chunks??'-')}청크</span>`;
   }catch{}
 })();
