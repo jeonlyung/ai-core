@@ -19,7 +19,7 @@ roles:
   analyst:
     kbs: [kb_public, kb_ops, kb_hr, kb_design]
     tools: [search_documents, now, calculator, http_call, ml_predict]
-    workflows: [rag_qa, summarize, agent_qa, doc_report, design_doc]
+    workflows: [rag_qa, summarize, agent_qa, doc_report, design_doc, si_doc]
   # 업무 시스템이 서버끼리 부를 때 쓰는 계정 (예: 댕댕이월드 중고장터 AI 글쓰기)
   service:
     kbs: [kb_dangdang]

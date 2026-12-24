@@ -292,6 +292,12 @@ class Engine:
 
     async def _llm(self, raw: dict, scope: dict, res: RunResult, emit: Emitter, want_stream: bool) -> dict:
         name = raw.get("prompt", "answer")
+        if "${" in name:
+            # 문서 종류로 프롬프트를 고르는 경우 (si_doc: prompt: doc_${inputs.doc_type})
+            # 입력값이 아무 프롬프트나 부르지 못하게 doc_ 문서 양식 프롬프트로만 제한한다
+            name = _stringify(resolve(name, scope)).strip()
+            if not re.fullmatch(r"doc_[a-z0-9_]{1,40}", name) or name not in get_prompts().names():
+                raise ValueError(f"없는 문서 종류입니다: {name}")
         purpose = raw.get("purpose", "answer")
         variables = resolve(raw.get("vars", {}), scope)
         variables = {k: _stringify(v) for k, v in variables.items()}

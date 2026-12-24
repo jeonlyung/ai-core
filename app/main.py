@@ -291,6 +291,12 @@ async def run_workflow(
         res = _blocked_run(g)
     else:
         inputs = {k: req.inputs.get(k, "") for k in wf.inputs} | {"question": g.text}
+        # 질문 말고 다른 글 입력(입력 자료·양식 등)도 모델에 가기 전에 개인정보를 가린다
+        for k, v in inputs.items():
+            if k != "question" and isinstance(v, str) and v:
+                d = deidentify(v)
+                inputs[k] = d.text
+                de.kinds.extend(x for x in d.kinds if x not in de.kinds)
         ctx = tools_mod.ToolContext(user=user, kbs=kbs, variables=req.inputs, request_id=rid)
         res = await Engine(ctx).run(wf, inputs)
     return _finish(request_id=rid, session_id=req.session_id,
