@@ -41,7 +41,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import alerts, crypto, docconv, evaluation, limits, routing, store
+from . import alerts, crypto, docconv, evaluation, limits, mdxlsx, routing, store
 from .config import settings
 from .deps import admin_only
 from .llm import LLMError, get_llm
@@ -434,6 +434,22 @@ def convert(body: ConvertIn, user: Admin) -> dict:
     except docconv.DocConvError as e:
         raise HTTPException(400, str(e)) from None
     return {"filename": body.filename, "markdown": md, "chars": len(md), "pii": deidentify(md).kinds}
+
+
+class XlsxIn(BaseModel):
+    markdown: str = Field(min_length=1, max_length=2_000_000)
+    filename: str = Field(default="문서", max_length=100)
+
+
+@router.post("/export/xlsx")
+def export_xlsx(body: XlsxIn, user: Admin) -> Response:
+    """AI 가 쓴 Markdown 문서를 Excel 로 (표마다 시트). 저장하지 않고 바로 내려준다."""
+    from urllib.parse import quote
+
+    name = re.sub(r'[\\/:*?"<>|\r\n]', "_", body.filename).strip() or "문서"
+    return Response(mdxlsx.to_xlsx(body.markdown),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.xlsx"})
 
 
 # ---- 지식베이스 문서 (DB) ----
