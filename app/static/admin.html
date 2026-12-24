@@ -142,6 +142,15 @@
   .pill{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-weight:600}
   .pill.green{background:var(--ok-soft);color:var(--ok)}
   .spacer{flex:1}
+  #rf-table td{padding:4px 5px} #rf-table input,#rf-table select,#rf-table textarea{width:100%;padding:4px 6px;font-size:12.5px;border-radius:6px}
+  #rf-table textarea{font-family:inherit;min-height:34px}
+  #rf-table{table-layout:fixed;min-width:960px}
+  .rflist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;max-height:260px;overflow:auto;margin-top:8px}
+  .rflist .item{border:1px solid var(--line);border-bottom:1px solid var(--line)}
+  #rf-table th:nth-child(1){width:104px} #rf-table th:nth-child(2){width:112px} #rf-table th:nth-child(3){width:180px}
+  #rf-table th:nth-child(5){width:60px} #rf-table th:nth-child(6){width:104px} #rf-table th:nth-child(7){width:120px} #rf-table th:nth-child(8){width:44px}
+  .reqpick{display:flex;gap:8px;align-items:flex-start;padding:5px 4px;border-bottom:1px solid var(--line2);font-size:12.5px}
+  .reqpick b{white-space:nowrap;font-family:ui-monospace,Menlo,monospace;font-size:12px}
   .kbcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:12px}
   .kbcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;background:var(--panel);transition:border-color .15s,background .15s}
   .kbcard:hover{border-color:var(--accent)}
@@ -174,7 +183,8 @@
     <button data-tab="kb" data-ico="book">지식베이스</button>
 
     <div class="grp">SI 문서 작성</div>
-    <button data-tab="write" data-ico="pen">문서 작성 <span class="new">NEW</span></button>
+    <button data-tab="rfp" data-ico="search">RFP 분석 <span class="new">NEW</span></button>
+    <button data-tab="write" data-ico="pen">문서 작성</button>
     <button data-tab="tpl" data-ico="layout">문서 양식</button>
     <button data-tab="train" data-ico="pair">문서 학습 데이터</button>
 
@@ -300,15 +310,69 @@
     </div>
   </section>
 
+  <!-- ───────── RFP 분석 ───────── -->
+  <section id="tab-rfp" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="search"></div><div>
+      <div class="crumb">SI 문서 작성 · 1단계</div><h2>RFP 분석</h2>
+      <p>RFP(제안요청서)를 올리면 AI가 <b>조각마다 읽어 요구사항을 뽑아</b> 하나의 목록으로 만듭니다. 사람이 검토·수정한 목록이 <b>요구사항 정의서</b>가 되고, <b>문서 작성</b>에서 설계서를 쓸 때 근거로 들어갑니다.</p></div></div>
+    <ol class="guide">
+      <li><b>RFP 올리기</b>HWP는 한글에서 PDF로 저장해 올리세요. 쪽 번호가 출처로 남습니다</li>
+      <li><b>자동 추출</b>100쪽 기준 GPU로 수 분. 진행 상황이 실시간으로 보입니다</li>
+      <li><b>검토·수정</b>빠진 것 추가, 잘못 뽑힌 것 삭제, 수용여부 표시 후 저장</li>
+      <li><b>활용</b>Excel(요구사항 정의서)로 받거나 "이 요구사항으로 문서 작성"</li>
+    </ol>
+    <div class="callout warn"><b>참고</b><span>요구사항 추출은 조각마다 모델을 부르므로 <b>GPU 서버 연결(AICORE_GPU_YN=Y)</b>을 권장합니다. 로컬 소형 모델은 JSON 형식을 자주 틀려 빠지는 요구사항이 생깁니다.</span></div>
+    <div class="row">
+      <div class="narrow panel">
+        <div class="panel-title"><span class="num">1</span><h3>RFP 올리기</h3></div>
+        <input type="file" id="rf-file" accept=".pdf,.docx,.md,.markdown,.txt" style="width:100%">
+        <label class="field" style="margin-top:8px">제목<input id="rf-title" placeholder="예: OO기관 차세대 시스템 구축"></label>
+        <button class="primary" id="rf-go" style="width:100%;margin-top:10px">요구사항 추출 시작</button>
+        <div class="msg" id="rf-msg"></div>
+      </div>
+      <div class="col panel">
+        <h3>RFP 목록</h3><div class="sub">누르면 아래에서 요구사항을 검토합니다</div>
+        <div id="rf-list" class="rflist"></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col panel" id="rf-view">
+        <div id="rf-empty" class="muted">왼쪽에서 RFP를 올리거나 고르세요</div>
+        <div id="rf-body" hidden>
+          <div class="form">
+            <label class="field" style="flex:1 1 280px">제목<input id="rf-name"></label>
+            <span id="rf-status"></span>
+          </div>
+          <div class="form">
+            <button class="primary" id="rf-save">저장</button>
+            <button id="rf-add">+ 요구사항 추가</button>
+            <button id="rf-xlsx">Excel (요구사항 정의서)</button>
+            <button id="rf-to-write">이 요구사항으로 문서 작성 →</button>
+            <span class="spacer"></span>
+            <button class="sm" id="rf-rerun">다시 추출</button>
+            <button class="sm danger" id="rf-del">삭제</button>
+          </div>
+          <div class="form">
+            <select id="rf-fcat"><option value="">구분 전체</option></select>
+            <input id="rf-fkw" placeholder="ID·이름·내용 검색" style="flex:1 1 200px">
+            <span class="sub" id="rf-count"></span>
+          </div>
+          <div class="msg" id="rf-save-msg" style="margin:0 0 8px"></div>
+          <div class="scroll" style="max-height:640px"><table id="rf-table"></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ───────── 문서 작성 ───────── -->
   <section id="tab-write" hidden>
     <div class="page-head"><div class="page-ico" data-ico="pen"></div><div>
       <div class="crumb">SI 문서 작성</div><h2>문서 작성</h2>
-      <p>문서 종류를 고르고 요청을 적으면 AI가 초안을 씁니다. <b>입력 자료</b>(정의서, 요구사항 등)를 주면 그 내용을 양식에 옮겨 채우고, <b>이번 양식</b>을 주면 저장된 기본 양식 대신 그 양식을 따릅니다. 결과는 고친 뒤 Markdown이나 Excel로 받습니다.</p></div></div>
+      <p>문서 종류를 고르고 요청을 적으면 AI가 초안을 씁니다. <b>RFP 요구사항</b>을 고르면 관련 요구사항을 근거로 쓰고, 지식베이스 <code>kb_design</code>의 예전 문서를 본보기로 삼습니다. <b>입력 자료</b>(정의서, 요구사항 등)를 주면 그 내용을 양식에 옮겨 채우고, <b>이번 양식</b>을 주면 저장된 기본 양식 대신 그 양식을 따릅니다. 결과는 고친 뒤 Markdown이나 Excel로 받습니다.</p></div></div>
     <ol class="guide">
       <li><b>문서 종류 고르기</b>종류마다 기본 양식이 있습니다 (문서 양식 메뉴에서 변경)</li>
       <li><b>요청 적기</b>예: "주문·결제 테이블 정의서 초안 만들어줘"</li>
-      <li><b>자료·양식 붙이기 (선택)</b>없으면 요청만으로 뼈대를 쓰고 모르는 값은 "확인 필요"로 남깁니다</li>
+      <li><b>요구사항·자료·양식 붙이기 (선택)</b>RFP 요구사항을 고르면 설계서에 요구사항 ID가 이어집니다. 없으면 요청만으로 뼈대를 씁니다</li>
       <li><b>검토 후 내려받기</b>Excel은 표마다 시트 하나로 나옵니다</li>
     </ol>
     <div class="row">
@@ -319,7 +383,16 @@
         </div>
         <label class="field">요청<textarea id="wr-req" rows="3" placeholder="예: 쇼핑몰 주문·결제 테이블 정의서 초안 만들어줘. MariaDB 기준으로"></textarea></label>
 
-        <div class="panel-title" style="margin-top:16px"><span class="num">2</span><h3>입력 자료 <span class="sub">(선택, 여러 개 가능)</span></h3></div>
+        <div class="panel-title" style="margin-top:16px"><span class="num">2</span><h3>RFP 요구사항 <span class="sub">(선택: RFP 분석에서 검토한 목록)</span></h3></div>
+        <div class="form">
+          <select id="wr-rfp" style="flex:1 1 220px"><option value="">사용 안 함</option></select>
+          <input id="wr-kw" placeholder="업무 키워드로 좁히기 (예: 회원)" style="flex:1 1 160px">
+        </div>
+        <div id="wr-cats" class="chips"></div>
+        <div id="wr-reqs" class="scroll" style="max-height:220px"></div>
+        <div class="sub" id="wr-req-count"></div>
+
+        <div class="panel-title" style="margin-top:16px"><span class="num">3</span><h3>입력 자료 <span class="sub">(선택, 여러 개 가능)</span></h3></div>
         <input type="file" id="wr-mat-file" multiple accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="width:100%">
         <div id="wr-mat-list" style="margin:6px 0"></div>
         <textarea id="wr-mat" rows="8" placeholder="파일을 고르면 변환된 내용이 여기 붙습니다. 직접 붙여 넣어도 됩니다"></textarea>
@@ -336,7 +409,7 @@
         <div class="sub" id="wr-size"></div>
       </div>
       <div class="col panel">
-        <div class="panel-title"><span class="num">3</span><h3>결과</h3><span class="spacer"></span>
+        <div class="panel-title"><span class="num">4</span><h3>결과</h3><span class="spacer"></span>
           <button class="sm" id="wr-copy">복사</button>
           <button class="sm" id="wr-md">Markdown</button>
           <button class="sm primary" id="wr-xlsx">Excel 내려받기</button></div>
@@ -653,7 +726,7 @@ async function download(path, filename){
 const LOADERS = {dash:loadDash, logs:()=>loadLogs(0), prompts:loadPrompts, models:loadModels,
                  rules:loadRules, ml:loadMl, sec:loadSec,
                  eval:loadEval, ft:loadFt, train:loadPairs, flows:loadFlows, kb:loadKb, changes:loadChanges,
-                 write:loadDocTypes, tpl:loadDocTypes};
+                 write:()=>{ loadDocTypes(); loadWrRfps(); }, tpl:loadDocTypes, rfp:loadRfps};
 function showTab(name){
   if(!document.getElementById('tab-'+name)) name = 'chat';
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
@@ -681,6 +754,7 @@ const ICO = {
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   history:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
   lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   pen:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
 };
 document.querySelectorAll('[data-ico]').forEach(el=>el.insertAdjacentHTML('afterbegin',
@@ -1372,10 +1446,10 @@ async function loadDocTypes(){
     keep('#tp-name', ps.map(p=>`<option value="${esc(p.name)}">${esc(p.name)} — ${esc(p.description)}</option>`).join(''));
   }catch(e){ fail($('#wr-msg'), e); }
 }
-const WR_LIMIT = 24000;  // 입력 자료+양식 대략 한도 (모델 길이 16K 토큰 중 출력 몫을 빼고)
+const WR_LIMIT = 12000;  // 요구사항+입력 자료+양식 대략 한도 (모델 길이 16K 토큰에서 예시 문서·출력 6천 토큰 몫을 빼고, 한글은 글자당 약 1토큰)
 function wrSize(){
-  const n = $('#wr-mat').value.length + $('#wr-tpl').value.length;
-  $('#wr-size').innerHTML = n ? `입력 자료+양식 ${n.toLocaleString()}자` + (n > WR_LIMIT ? ` <span class="warn">⚠ 너무 깁니다 (${WR_LIMIT.toLocaleString()}자 이하 권장). 필요한 부분만 남기세요</span>` : '') : '';
+  const n = $('#wr-mat').value.length + $('#wr-tpl').value.length + wrReqText().length;
+  $('#wr-size').innerHTML = n ? `요구사항+입력 자료+양식 ${n.toLocaleString()}자` + (n > WR_LIMIT ? ` <span class="warn">⚠ 너무 깁니다 (${WR_LIMIT.toLocaleString()}자 이하 권장). 필요한 부분만 남기세요</span>` : '') : '';
 }
 $('#wr-mat').oninput = wrSize; $('#wr-tpl').oninput = wrSize;
 $('#wr-mat-file').onchange = async () => {
@@ -1404,7 +1478,7 @@ $('#wr-go').onclick = async () => {
   const t0 = Date.now(), tick = setInterval(()=>{ $('#wr-msg').innerHTML = `<span class="muted">작성 중… ${Math.round((Date.now()-t0)/1000)}초 (긴 문서는 1~3분)</span>`; }, 1000);
   try{
     const j = await api('/v1/workflows/si_doc/run', {method:'POST', body:JSON.stringify({inputs:{
-      question:q, doc_type:$('#wr-type').value, materials:$('#wr-mat').value, template:$('#wr-tpl').value}})});
+      question:q, doc_type:$('#wr-type').value, materials:$('#wr-mat').value, template:$('#wr-tpl').value, requirements:wrReqText()}})});
     const err = (j.steps||[]).find(s=>s.status==='error');
     $('#wr-out').value = j.answer || '';
     $('#wr-msg').innerHTML = err ? `<span class="bad">${esc(err.detail)}</span>`
@@ -1429,6 +1503,169 @@ $('#wr-xlsx').onclick = async () => {
   if(!r.ok){ $('#wr-msg').innerHTML = `<span class="bad">Excel 만들기 실패 (${r.status})</span>`; return; }
   saveBlob(await r.blob(), wrName()+'.xlsx');
 };
+
+/* ───────── RFP 분석 ───────── */
+const RF_CATS = ['기능','성능','인터페이스','데이터','보안','품질','제약사항','테스트','장비','프로젝트관리','프로젝트지원','기타'];
+const RF_PX = {기능:'SFR',성능:'PER',인터페이스:'SIR',데이터:'DAR',보안:'SER',품질:'QUR',제약사항:'COR',테스트:'TER',장비:'ECR',프로젝트관리:'PMR',프로젝트지원:'PSR',기타:'ETC'};
+const RF_ACC = ['수용','부분수용','불수용','검토'];
+const RF_ST = {NEW:'대기', RUNNING:'추출 중', DONE:'완료', FAILED:'실패'};
+let rfId = null, rfReqs = [], rfPoll = null, rfDirty = false, rfFile = null, rfContent = '';
+$('#rf-fcat').innerHTML += RF_CATS.map(c=>`<option>${c}</option>`).join('');
+function rfStatusTag(r){
+  const stopped = r.status === 'RUNNING' && !r.running;   // 파드가 재시작돼 추출이 끊긴 경우
+  const st = stopped ? '중단됨 (다시 추출)' : RF_ST[r.status] || r.status;
+  const cls = r.status === 'DONE' ? 'ok' : (r.status === 'FAILED' || stopped) ? 'bad' : 'warn';
+  return `<span class="tag ${cls}">${esc(st)}</span>`;
+}
+function rfMark(){ rfDirty = true; $('#rf-save-msg').innerHTML = '<span class="warn">저장하지 않은 수정이 있습니다</span>'; }
+async function loadRfps(){
+  try{
+    const list = await api('/admin/api/rfp');
+    $('#rf-list').innerHTML = list.map(r=>`<div class="item click" data-r="${r.id}" style="cursor:pointer${r.id===rfId?';background:var(--accent-soft)':''}">
+        <b>${esc(r.title)}</b><div>${rfStatusTag(r)}<span class="tag">요구사항 ${r.req_count}건</span></div>
+        <div class="sub">${esc(r.progress||'')} · ${esc(ts(r.changed_at))}</div></div>`).join('') || '<span class="muted">아직 없습니다</span>';
+    $('#rf-list').querySelectorAll('[data-r]').forEach(x=>x.onclick=()=>{
+      if(rfDirty && !confirm('저장하지 않은 수정이 있습니다. 버릴까요?')) return;
+      openRfp(+x.dataset.r);
+    });
+  }catch(e){ fail($('#rf-list'), e); }
+}
+$('#rf-file').onchange = async () => {
+  const f = $('#rf-file').files[0]; if(!f) return;
+  const j = await convertFile($('#rf-file'), $('#rf-msg')); if(!j) return;
+  rfFile = f.name; rfContent = j.markdown;
+  if(!$('#rf-title').value) $('#rf-title').value = f.name.replace(/\.[^.]+$/, '');
+  $('#rf-msg').insertAdjacentHTML('beforeend', ` <span class="sub">· 약 ${Math.max(1, Math.ceil(j.chars/5000))}조각</span>`);
+};
+$('#rf-go').onclick = async () => {
+  if(!rfContent){ $('#rf-msg').innerHTML = '<span class="bad">RFP 파일을 먼저 고르세요</span>'; return; }
+  const title = $('#rf-title').value.trim(); if(!title){ $('#rf-msg').innerHTML = '<span class="bad">제목을 적어 주세요</span>'; return; }
+  try{
+    const j = await api('/admin/api/rfp', {method:'POST', body:JSON.stringify({title, file_name:rfFile, content:rfContent})});
+    rfContent = ''; rfFile = null; $('#rf-title').value = '';
+    $('#rf-msg').innerHTML = `<span class="ok">추출을 시작했습니다 (${j.windows}조각)</span>`;
+    await loadRfps(); openRfp(j.id);
+  }catch(e){ fail($('#rf-msg'), e); }
+};
+async function openRfp(id){
+  clearTimeout(rfPoll); rfId = id; rfDirty = false; $('#rf-save-msg').textContent = '';
+  try{
+    const r = await api('/admin/api/rfp/'+id);
+    $('#rf-empty').hidden = true; $('#rf-body').hidden = false;
+    $('#rf-name').value = r.title; rfReqs = r.reqs || [];
+    $('#rf-status').innerHTML = rfStatusTag(r) + ` <span class="sub">${esc(r.progress||'')} · RFP ${r.chars.toLocaleString()}자</span>`;
+    const busy = r.status === 'RUNNING' && r.running;
+    ['#rf-save','#rf-add','#rf-rerun'].forEach(x=>$(x).disabled = busy);
+    renderRfTable(busy);
+    loadRfps();
+    if(busy && !$('#tab-rfp').hidden) rfPoll = setTimeout(()=>{ if(rfId === id) openRfp(id); }, 3000);  // 추출 중이면 3초마다 새로 본다
+  }catch(e){ fail($('#rf-save-msg'), e); }
+}
+function rfMatch(r){
+  const c = $('#rf-fcat').value, k = $('#rf-fkw').value.trim().toLowerCase();
+  return (!c || r.cat === c) && (!k || `${r.id} ${r.name} ${r.detail}`.toLowerCase().includes(k));
+}
+function renderRfTable(readonly){
+  const opt = (list, v) => list.map(x=>`<option${x===v?' selected':''}>${x}</option>`).join('');
+  const ro = readonly ? ' disabled' : '';
+  const rows = rfReqs.map((r,i)=>rfMatch(r) ? `<tr data-i="${i}">
+      <td style="width:100px"><input data-k="id" value="${esc(r.id)}"${ro}></td>
+      <td style="width:100px"><select data-k="cat"${ro}>${opt(RF_CATS, r.cat)}</select></td>
+      <td style="width:170px"><input data-k="name" value="${esc(r.name)}"${ro}></td>
+      <td><textarea data-k="detail" rows="2"${ro}>${esc(r.detail)}</textarea></td>
+      <td style="width:58px"><input data-k="page" value="${esc(r.page||'')}"${ro}></td>
+      <td style="width:92px"><select data-k="accept"${ro}>${opt(RF_ACC, r.accept)}</select></td>
+      <td style="width:110px"><input data-k="note" value="${esc(r.note||'')}"${ro}></td>
+      <td style="width:36px"><button class="sm danger" data-del="${i}"${ro} title="삭제">✕</button></td></tr>` : '').join('');
+  $('#rf-table').innerHTML = '<tr><th>요구사항ID</th><th>구분</th><th>요구사항명</th><th>상세 내용</th><th>쪽</th><th>수용여부</th><th>비고</th><th></th></tr>'
+    + (rows || `<tr><td colspan="8" class="muted">${readonly ? '뽑는 중입니다…' : '요구사항이 없습니다'}</td></tr>`);
+  const byCat = RF_CATS.map(c=>[c, rfReqs.filter(r=>r.cat===c).length]).filter(x=>x[1]).map(x=>`${x[0]} ${x[1]}`).join(' · ');
+  $('#rf-count').textContent = `${rfReqs.filter(rfMatch).length}/${rfReqs.length}건` + (byCat ? ` (${byCat})` : '');
+}
+$('#rf-table').oninput = e => {
+  const tr = e.target.closest('tr[data-i]'); if(!tr || !e.target.dataset.k) return;
+  rfReqs[+tr.dataset.i][e.target.dataset.k] = e.target.value; rfMark();
+};
+$('#rf-table').onchange = $('#rf-table').oninput;
+$('#rf-table').onclick = e => {
+  const i = e.target.dataset.del; if(i === undefined) return;
+  rfReqs.splice(+i, 1); renderRfTable(false); rfMark();
+};
+$('#rf-fcat').onchange = () => renderRfTable(false);
+$('#rf-fkw').oninput = () => renderRfTable(false);
+$('#rf-add').onclick = () => {
+  const cat = $('#rf-fcat').value || '기능', px = RF_PX[cat];
+  let n = 1; while(rfReqs.some(r=>r.id === `${px}-${String(n).padStart(3,'0')}`)) n++;
+  rfReqs.unshift({id:`${px}-${String(n).padStart(3,'0')}`, cat, name:'', detail:'', page:'', accept:'수용', note:''});
+  $('#rf-fkw').value = ''; renderRfTable(false); rfMark();
+};
+$('#rf-save').onclick = async () => {
+  try{
+    await api('/admin/api/rfp/'+rfId, {method:'PUT', body:JSON.stringify({title:$('#rf-name').value.trim(), reqs:rfReqs})});
+    rfDirty = false; $('#rf-save-msg').innerHTML = `<span class="ok">저장했습니다 (${rfReqs.length}건)</span>`; loadRfps();
+  }catch(e){ fail($('#rf-save-msg'), e); }
+};
+$('#rf-rerun').onclick = async () => {
+  if(!confirm('요구사항을 처음부터 다시 뽑습니다. 고친 목록은 지워집니다. 계속할까요?')) return;
+  try{ await api(`/admin/api/rfp/${rfId}/extract`, {method:'POST'}); openRfp(rfId); }catch(e){ fail($('#rf-save-msg'), e); }
+};
+$('#rf-del').onclick = async () => {
+  if(!confirm('이 RFP와 요구사항 목록을 지울까요?')) return;
+  try{ await api('/admin/api/rfp/'+rfId, {method:'DELETE'}); rfId = null; rfDirty = false; $('#rf-body').hidden = true; $('#rf-empty').hidden = false; loadRfps(); }
+  catch(e){ fail($('#rf-save-msg'), e); }
+};
+$('#rf-xlsx').onclick = () => {
+  if(rfDirty){ $('#rf-save-msg').innerHTML = '<span class="warn">먼저 저장하세요 (Excel은 저장된 목록으로 만듭니다)</span>'; return; }
+  download(`/admin/api/rfp/${rfId}/xlsx`, `${$('#rf-name').value.trim() || 'RFP'} 요구사항 정의서.xlsx`);
+};
+$('#rf-to-write').onclick = async () => {
+  if(rfDirty && !confirm('저장하지 않은 수정은 반영되지 않습니다. 계속할까요?')) return;
+  const id = rfId; showTab('write'); await loadWrRfps(); $('#wr-rfp').value = String(id); await pickWrRfp();
+};
+
+/* 문서 작성에서 RFP 요구사항 고르기: 구분·키워드로 좁히고, 필요 없는 건 체크를 끈다 */
+const WR_DEF_CATS = {table:['데이터','기능'], function:['기능'], screen:['기능'], interface:['인터페이스']};
+let wrReqs = [], wrOff = new Set();
+async function loadWrRfps(){
+  try{
+    const cur = $('#wr-rfp').value, list = (await api('/admin/api/rfp')).filter(r=>r.req_count);
+    $('#wr-rfp').innerHTML = '<option value="">사용 안 함</option>' + list.map(r=>`<option value="${r.id}">${esc(r.title)} (${r.req_count}건)</option>`).join('');
+    if([...$('#wr-rfp').options].some(o=>o.value===cur)) $('#wr-rfp').value = cur;
+  }catch{}
+}
+async function pickWrRfp(){
+  wrReqs = []; wrOff = new Set();
+  const id = $('#wr-rfp').value;
+  if(id){ try{ wrReqs = (await api('/admin/api/rfp/'+id)).reqs.filter(r=>r.accept !== '불수용'); }catch(e){ fail($('#wr-req-count'), e); } }
+  const def = WR_DEF_CATS[$('#wr-type').value] || [];
+  const cats = RF_CATS.filter(c=>wrReqs.some(r=>r.cat===c));
+  $('#wr-cats').innerHTML = cats.map(c=>`<label class="inline" style="margin:0 10px 6px 0"><input type="checkbox" value="${c}"${def.includes(c)?' checked':''}> ${c} (${wrReqs.filter(r=>r.cat===c).length})</label>`).join('');
+  renderWrReqs();
+}
+function wrPicked(){
+  const cats = [...$('#wr-cats').querySelectorAll('input:checked')].map(x=>x.value), k = $('#wr-kw').value.trim().toLowerCase();
+  return wrReqs.filter(r=>cats.includes(r.cat) && (!k || `${r.id} ${r.name} ${r.detail}`.toLowerCase().includes(k)));
+}
+function renderWrReqs(){
+  const list = wrPicked();
+  $('#wr-reqs').innerHTML = list.map(r=>`<label class="reqpick"><input type="checkbox" data-id="${esc(r.id)}"${wrOff.has(r.id)?'':' checked'}>
+      <b>${esc(r.id)}</b><span>${esc(r.name)} <span class="sub">${esc((r.detail||'').slice(0,120))}</span></span></label>`).join('')
+    || ($('#wr-rfp').value ? '<span class="muted">조건에 맞는 요구사항이 없습니다. 구분을 체크하세요</span>' : '');
+  const n = list.filter(r=>!wrOff.has(r.id)).length;
+  $('#wr-req-count').textContent = $('#wr-rfp').value ? `선택 ${n}건 · 업무 단위로 좁혀 한 번에 20~40건 정도가 적당합니다` : '';
+  wrSize();
+}
+function wrReqText(){
+  const cell = v => String(v||'').replace(/\|/g,'\\|').replace(/\r?\n/g,'<br>').trim();
+  const list = wrPicked().filter(r=>!wrOff.has(r.id));
+  return list.length ? '| 요구사항ID | 구분 | 요구사항명 | 상세 내용 |\n| --- | --- | --- | --- |\n'
+    + list.map(r=>`| ${cell(r.id)} | ${cell(r.cat)} | ${cell(r.name)} | ${cell(r.detail)} |`).join('\n') : '';
+}
+$('#wr-rfp').onchange = pickWrRfp;
+$('#wr-cats').onchange = renderWrReqs;
+$('#wr-kw').oninput = renderWrReqs;
+$('#wr-reqs').onchange = e => { const id = e.target.dataset.id; if(!id) return; e.target.checked ? wrOff.delete(id) : wrOff.add(id); renderWrReqs(); };
+$('#wr-type').onchange = () => { if($('#wr-rfp').value) pickWrRfp(); };
 
 /* ───────── 양식 올리기 (프롬프트 탭) ───────── */
 $('#tp-file').onchange = async () => { const j = await convertFile($('#tp-file'), $('#tp-msg')); if(j) $('#tp-body').value = j.markdown; };
