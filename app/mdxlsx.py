@@ -43,11 +43,11 @@ def parse(md: str) -> tuple[list[str], list[tuple[str, list[list[str]]]]]:
             text_lines.append(ln)
             i += 1
             continue
-        # 표: | 머리 | 다음 줄이 |---| 구분선
-        if ln.strip().startswith("|") and i + 1 < len(lines) and _SEP.match(lines[i + 1]):
+        # 표: | 머리 | 다음 줄이 |---| 구분선. 모델이 앞의 | 를 빼먹는 경우도 표로 본다
+        if "|" in ln and i + 1 < len(lines) and _SEP.match(lines[i + 1]):
             rows = [_cells(ln)]
             i += 2
-            while i < len(lines) and lines[i].strip().startswith("|"):
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
                 rows.append(_cells(lines[i]))
                 i += 1
             tables.append((heading, rows))

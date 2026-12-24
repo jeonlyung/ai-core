@@ -66,6 +66,9 @@ def test_markdown_tables_become_sheets_and_formulas_stay_text():
     assert [c.value for c in ws[2]] == ["컬럼ID", "타입", "설명"]
     assert ws["C3"].value == "주문번호 | 키"
     assert ws["B4"].value == "=1+1" and ws["B4"].data_type == "s"   # 수식으로 실행되지 않는다
+    # 앞의 | 를 빼먹은 표도 시트가 된다
+    wb = load_workbook(io.BytesIO(mdxlsx.to_xlsx("### 인덱스\n인덱스명 | 컬럼 |\n|---|---|\n| IDX_1 | ORD_NO |\n\n끝")))
+    assert wb.sheetnames == ["문서", "인덱스"] and wb["인덱스"]["A3"].value == "IDX_1"
 
     r = client.post("/admin/api/export/xlsx", json={"markdown": md, "filename": "주문/정의서"}, headers=ADMIN)
     assert r.status_code == 200 and r.content[:2] == b"PK"
