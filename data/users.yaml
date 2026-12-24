@@ -59,3 +59,12 @@ users:
 
 # "*" 를 풀어 줄 전체 지식베이스 목록 (RAG 제품에서 받아올 수도 있다)
 all_kbs: [kb_public, kb_ops, kb_hr, kb_restricted, kb_dangdang, kb_design]   # 새 지식베이스를 만들면 여기에도 넣어야 관리자(*)가 본다
+
+# 관리자 콘솔 지식베이스 화면에 보이는 설명. 새 지식베이스를 만들면 all_kbs, 역할 kbs 와 함께 여기에도 적는다
+kb_info:
+  kb_public: 전사 공개 문서. 정보보안·개인정보 지침, 생성형 AI 이용 가이드 등 누구나 봐도 되는 문서
+  kb_ops: IT 서비스 운영·장애 대응 지침. 운영 담당자(member 이상)용
+  kb_hr: 인사·복무·휴가 규정
+  kb_restricted: 대외비 (보안 점검 내규 등). 관리자만 검색
+  kb_dangdang: 댕댕이월드 챗봇이 답할 때 보는 FAQ·반려견 상식
+  kb_design: SI 설계서 작성 표준과 잘 쓴 과거 설계서. 설계서 자동 작성(design_doc)이 이것만 참고

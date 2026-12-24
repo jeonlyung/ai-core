@@ -99,6 +99,19 @@ def test_kb_doc_rejects_file_doc_id_and_bad_names():
     assert client.put(f"/admin/api/kb/docs/{file_id}", json=ok, headers=ADMIN).status_code == 409
     assert client.put("/admin/api/kb/docs/a%20b", json=ok, headers=ADMIN).status_code == 422
     assert client.put("/admin/api/kb/docs/DSN-T03", json={**ok, "kb": "공개"}, headers=ADMIN).status_code == 422
+    # 형식은 맞지만 users.yaml 에 없는 지식베이스: 아무도 검색 못 하니 막는다
+    assert client.put("/admin/api/kb/docs/DSN-T03", json={**ok, "kb": "kb_nobody"}, headers=ADMIN).status_code == 400
+
+
+def test_kb_catalog_lists_registered_kbs_with_desc_roles_and_counts():
+    client.put("/admin/api/kb/docs/DSN-T10", json={"kb": "kb_design", "title": "t", "content": "## 화면\n목록\n"}, headers=ADMIN)
+    cat = {c["kb"]: c for c in client.get("/admin/api/kb/catalog", headers=ADMIN).json()}
+    assert {"kb_public", "kb_restricted", "kb_dangdang", "kb_design"} <= set(cat)
+    assert cat["kb_design"]["desc"] and cat["kb_design"]["uploaded"] >= 1 and cat["kb_design"]["chunks"] >= 1
+    assert "analyst" in cat["kb_design"]["roles"] and "admin" in cat["kb_design"]["roles"]
+    assert "viewer" not in cat["kb_restricted"]["roles"]
+    assert client.get("/admin/api/kb/catalog", headers=ANALYST).status_code == 403
+    client.delete("/admin/api/kb/docs/DSN-T10", headers=ADMIN)
 
 
 # --- 양식 교체 ----------------------------------------------------------------

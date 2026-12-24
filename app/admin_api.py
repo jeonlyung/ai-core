@@ -49,7 +49,7 @@ from .ml import MLError, get_ml
 from .prompts import PromptError, get_prompts
 from .rag import get_rag, load_documents
 from .rules import RuleError, get_rules
-from .security import User, deidentify, roles
+from .security import User, deidentify, kb_catalog, roles
 from .workflow import get_workflows
 
 router = APIRouter(prefix="/admin/api", tags=["admin"])
@@ -393,6 +393,19 @@ def kb(user: Admin) -> dict:
     return get_rag().knowledge_bases()
 
 
+@router.get("/kb/catalog")
+def kb_catalog_view(user: Admin) -> list[dict]:
+    """등록된 지식베이스 + 색인 조각 수 + 콘솔에서 올린 문서 수. users.yaml 에 없는데 색인에만 있는 것도 표시"""
+    chunks = get_rag().knowledge_bases()
+    uploaded: dict[str, int] = {}
+    for d in store.kb_docs():
+        uploaded[d["kb"]] = uploaded.get(d["kb"], 0) + 1
+    cat = kb_catalog()
+    known = {c["kb"] for c in cat}
+    cat += [{"kb": k, "desc": "", "roles": [], "unregistered": True} for k in chunks if k not in known]
+    return [{**c, "chunks": chunks.get(c["kb"], 0), "uploaded": uploaded.get(c["kb"], 0)} for c in cat]
+
+
 # --------------------------------------------------------------------------
 # 파일 변환 · 지식베이스 문서 · 양식 · 파인튜닝 학습 데이터(문서 짝)
 #   파일은 브라우저가 base64 로 읽어 JSON 으로 보낸다 (멀티파트 처리 라이브러리를 따로 두지 않으려고)
@@ -453,6 +466,9 @@ def kb_doc(doc_id: str, user: Admin) -> dict:
 def kb_doc_save(doc_id: Annotated[str, Path(pattern=_ID)], body: KbDocIn, user: Admin) -> dict:
     if doc_id in _file_doc_ids():
         raise HTTPException(409, f"{doc_id} 는 배포 파일(data/docs) 문서 ID 입니다. 다른 ID 를 쓰세요")
+    if body.kb not in {c["kb"] for c in kb_catalog()}:
+        # 어느 역할에도 없는 지식베이스에 넣으면 아무도 검색하지 못한다
+        raise HTTPException(400, f"{body.kb} 는 등록되지 않은 지식베이스입니다. users.yaml 의 all_kbs·역할 kbs 에 먼저 추가하세요")
     store.save_kb_doc(doc_id, body.kb, body.title, body.content, body.file_name, user.id)
     total = get_rag().reindex()
     store.log_change(user.id, "kb", doc_id, "save", {"kb": body.kb, "title": body.title, "chars": len(body.content)})

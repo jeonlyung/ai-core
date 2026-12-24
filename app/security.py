@@ -62,6 +62,17 @@ def roles() -> list[str]:
     return list(_users_file()["roles"])
 
 
+def kb_catalog() -> list[dict]:
+    """users.yaml 에 등록된 지식베이스: 설명과 검색할 수 있는 역할"""
+    raw = _users_file()
+    info = raw.get("kb_info") or {}
+    out = []
+    for kb in dict.fromkeys([*raw.get("all_kbs", []), *info]):
+        who = [name for name, r in raw["roles"].items() if "*" in r["kbs"] or kb in r["kbs"]]
+        out.append({"kb": kb, "desc": info.get(kb, ""), "roles": who})
+    return out
+
+
 @lru_cache
 def _all_users() -> list[tuple[str | None, User]]:
     """(토큰, 사용자) 목록. 토큰은 users.yaml 이 아니라 token_env 가 가리키는 환경변수에서 읽는다.
