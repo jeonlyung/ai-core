@@ -37,11 +37,11 @@ import time
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import alerts, crypto, docconv, evaluation, limits, mdxlsx, routing, store
+from . import alerts, crypto, docconv, evaluation, limits, mdxlsx, rfp, routing, store
 from .config import settings
 from .deps import admin_only
 from .llm import LLMError, get_llm
@@ -448,6 +448,108 @@ def export_xlsx(body: XlsxIn, user: Admin) -> Response:
 
     name = re.sub(r'[\\/:*?"<>|\r\n]', "_", body.filename).strip() or "문서"
     return Response(mdxlsx.to_xlsx(body.markdown),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.xlsx"})
+
+
+# ---- RFP 분석 ----
+
+
+class RfpIn(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    file_name: str | None = Field(default=None, max_length=255)
+    content: str = Field(min_length=1, max_length=5_000_000)
+
+
+class ReqItem(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    cat: str
+    name: str = Field(default="", max_length=200)
+    detail: str = Field(default="", max_length=4000)
+    page: str = Field(default="", max_length=20)
+    accept: str = "수용"
+    note: str = Field(default="", max_length=1000)
+
+
+class RfpPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    reqs: list[ReqItem] | None = Field(default=None, max_length=3000)
+
+
+def _rfp_or_404(rfp_id: int, with_content: bool = False) -> dict:
+    r = store.rfp(rfp_id, with_content=with_content)
+    if not r:
+        raise HTTPException(404, "없는 RFP")
+    return r
+
+
+@router.get("/rfp")
+def rfp_list(user: Admin) -> list[dict]:
+    return [{**r, "running": rfp.is_running(r["id"])} for r in store.rfps()]
+
+
+@router.post("/rfp")
+def rfp_create(body: RfpIn, bg: BackgroundTasks, user: Admin) -> dict:
+    """RFP 를 저장하고 요구사항 추출을 뒤에서 시작한다. 화면은 GET /rfp/{id} 로 진행 상황을 본다."""
+    rid = store.add_rfp(body.title, body.content, user.id, file_name=body.file_name)
+    store.log_change(user.id, "rfp", str(rid), "add", {"title": body.title, "chars": len(body.content)})
+    bg.add_task(rfp.extract, rid, user.id)
+    return {"ok": True, "id": rid, "windows": len(rfp.windows(body.content))}
+
+
+@router.get("/rfp/{rfp_id}")
+def rfp_detail(rfp_id: int, user: Admin) -> dict:
+    r = _rfp_or_404(rfp_id, with_content=True)
+    content = r.pop("content")
+    return {**r, "chars": len(content), "running": rfp.is_running(rfp_id), "cats": rfp.CATS, "accepts": rfp.ACCEPT}
+
+
+@router.put("/rfp/{rfp_id}")
+def rfp_update(rfp_id: int, body: RfpPatch, user: Admin) -> dict:
+    _rfp_or_404(rfp_id)
+    if rfp.is_running(rfp_id) and body.reqs is not None:
+        raise HTTPException(409, "아직 요구사항을 뽑는 중입니다. 끝난 뒤 고치세요")
+    reqs = None
+    if body.reqs is not None:
+        ids = [r.id.strip() for r in body.reqs]
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            raise HTTPException(400, f"요구사항 ID 가 겹칩니다: {', '.join(dup[:5])}")
+        bad = [r.id for r in body.reqs if r.cat not in rfp.CATS or r.accept not in rfp.ACCEPT]
+        if bad:
+            raise HTTPException(400, f"구분·수용여부 값이 잘못됐습니다: {', '.join(bad[:5])}")
+        reqs = [{**r.model_dump(), "id": r.id.strip()} for r in body.reqs]
+    store.update_rfp(rfp_id, {"title": body.title, "reqs": reqs}, user.id)
+    store.log_change(user.id, "rfp", str(rfp_id), "update",
+                     {"title": body.title, "reqs": None if reqs is None else len(reqs)})
+    return {"ok": True}
+
+
+@router.post("/rfp/{rfp_id}/extract")
+def rfp_reextract(rfp_id: int, bg: BackgroundTasks, user: Admin) -> dict:
+    """요구사항을 처음부터 다시 뽑는다 (고친 목록은 덮어쓴다)"""
+    _rfp_or_404(rfp_id)
+    if rfp.is_running(rfp_id):
+        raise HTTPException(409, "이미 뽑는 중입니다")
+    bg.add_task(rfp.extract, rfp_id, user.id)
+    return {"ok": True}
+
+
+@router.delete("/rfp/{rfp_id}")
+def rfp_delete(rfp_id: int, user: Admin) -> dict:
+    if not store.delete_rfp(rfp_id, user.id):
+        raise HTTPException(404, "없는 RFP")
+    store.log_change(user.id, "rfp", str(rfp_id), "delete", {})
+    return {"ok": True}
+
+
+@router.get("/rfp/{rfp_id}/xlsx")
+def rfp_xlsx(rfp_id: int, user: Admin) -> Response:
+    from urllib.parse import quote
+
+    r = _rfp_or_404(rfp_id)
+    name = re.sub(r'[\\/:*?"<>|\r\n]', "_", r["title"]).strip() + " 요구사항 정의서"
+    return Response(mdxlsx.to_xlsx(rfp.to_markdown(r["title"], r["reqs"])),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.xlsx"})
 

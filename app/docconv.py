@@ -46,8 +46,13 @@ def to_markdown(filename: str, data: bytes) -> str:
         text = MarkItDown().convert_stream(io.BytesIO(data), file_extension=ext).text_content
     except Exception as e:  # noqa: BLE001 - 깨진 파일·암호 걸린 파일 등
         raise DocConvError(f"파일을 읽지 못했습니다 ({type(e).__name__}). 파일이 열리는지, 암호가 걸려 있지 않은지 확인해 주세요") from e
+    text = text or ""
+    if ext == ".pdf" and "\f" in text:
+        # 쪽 나눔(\f)을 쪽 표시로 남긴다. RFP 요구사항의 출처 쪽을 적을 때 쓴다
+        pages = text.split("\f")
+        text = "\n".join(f"<!-- p.{i} -->\n{pg}" for i, pg in enumerate(pages, 1) if pg.strip())
     # 변환기가 표 안 밑줄을 \_ 로 바꾼다 (TB\_MKT\_ITEM). 모델·검색에는 잡음이라 되돌린다
-    text = _tidy((text or "").replace("\\_", "_"))
+    text = _tidy(text.replace("\\_", "_"))
     if not text.strip():
         raise DocConvError("변환 결과가 비어 있습니다. 스캔한 이미지 PDF 는 글자를 읽을 수 없습니다")
     # 검색 조각은 제목(#) 단위로 잘린다. 형식마다 제목이 빠지는 경우를 메워 준다

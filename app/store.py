@@ -42,7 +42,7 @@ T_PVER, T_SET, T_CHG, T_EVAL = "TB_AI_PROMPT_VER_M", "TB_AI_SETTING_M", "TB_AI_C
 T_RULE, T_HIT = "TB_AI_RULE_M", "TB_AI_RULE_HIT_H"
 T_MLM, T_MLV, T_PRED = "TB_AI_ML_MODEL_M", "TB_AI_ML_VER_M", "TB_AI_ML_PRED_H"
 T_SAMP = "TB_AI_MKT_SAMPLE_F"
-T_KBDOC, T_PAIR = "TB_AI_KB_DOC_M", "TB_AI_TRAIN_PAIR_F"
+T_KBDOC, T_PAIR, T_RFP = "TB_AI_KB_DOC_M", "TB_AI_TRAIN_PAIR_F", "TB_AI_RFP_M"
 
 # 파이썬 이름 → DB 표현식. {p} 는 테이블 별칭 접두사("a." 또는 빈 값).
 # 'Y'/'N' 컬럼은 파이썬에서 쓰던 0/1 로 읽는다 (예: DEGRADED_YN → degraded).
@@ -90,6 +90,9 @@ _COLS: dict[str, dict[str, str]] = {
              "src": "{p}SRC_CNTS", "tgt_file": "{p}TGT_FILE_NM", "tgt": "{p}TGT_CNTS", "status": "{p}STAT_CD",
              "split": "{p}SPLIT_CD", "source": "{p}SRC_CD", "note": "{p}RMK", "created_by": "{p}FST_REG_ID",
              "created_at": "{p}FST_REG_DTM", "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
+    T_RFP: {"id": "{p}RFP_ID", "title": "{p}RFP_TITLE", "file_name": "{p}FILE_NM", "content": "{p}RFP_CNTS",
+            "reqs": "{p}REQ_JSON", "status": "{p}STAT_CD", "progress": "{p}PROG_CNTS", "created_by": "{p}FST_REG_ID",
+            "created_at": "{p}FST_REG_DTM", "changed_by": "{p}LST_CHG_ID", "changed_at": "{p}LST_CHG_DTM"},
 }
 
 
@@ -1068,4 +1071,69 @@ def delete_train_pair(pair_id: int, user_id: str) -> bool:
         n = conn().execute(
             f"UPDATE {T_PAIR} SET USE_YN = 'N', LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE PAIR_ID = ? AND USE_YN = 'Y'",
             (now(), user_id, pair_id)).rowcount
+    return n > 0
+
+
+# --------------------------------------------------------------------------
+# RFP 분석 (본문 + 요구사항 목록). 고객 문서라 암호화 설정을 따른다
+# --------------------------------------------------------------------------
+
+_RFP_EDITABLE = {"title": "RFP_TITLE", "reqs": "REQ_JSON", "status": "STAT_CD", "progress": "PROG_CNTS"}
+
+
+def _rfp_out(r: dict[str, Any]) -> dict[str, Any]:
+    if "content" in r:
+        r["content"] = crypto.dec(r["content"])
+    if "reqs" in r:
+        raw = crypto.dec(r["reqs"]) if r["reqs"] else ""
+        r["reqs"] = json.loads(raw) if raw else []
+    return r
+
+
+def rfps() -> list[dict[str, Any]]:
+    rows = query(f"SELECT {_sel(T_RFP, skip=('content',))} FROM {T_RFP} WHERE USE_YN = 'Y' ORDER BY RFP_ID DESC")
+    out = []
+    for r in rows:
+        r = _rfp_out(r)
+        r["req_count"] = len(r.pop("reqs"))
+        out.append(r)
+    return out
+
+
+def rfp(rfp_id: int, with_content: bool = True) -> dict[str, Any] | None:
+    skip = () if with_content else ("content",)
+    rows = query(f"SELECT {_sel(T_RFP, skip=skip)} FROM {T_RFP} WHERE RFP_ID = ? AND USE_YN = 'Y'", (rfp_id,))
+    return _rfp_out(rows[0]) if rows else None
+
+
+def add_rfp(title: str, content: str, user_id: str, *, file_name: str | None = None) -> int:
+    t = now()
+    with _lock:
+        cur = conn().execute(
+            f"""INSERT INTO {T_RFP} (RFP_TITLE, FILE_NM, RFP_CNTS, REQ_JSON, FST_REG_DTM, FST_REG_ID, LST_CHG_DTM, LST_CHG_ID)
+                VALUES (?,?,?,?,?,?,?,?)""",
+            (title, file_name, crypto.enc(content), crypto.enc("[]"), t, user_id, t, user_id))
+    return int(cur.lastrowid)
+
+
+def update_rfp(rfp_id: int, changes_: dict[str, Any], user_id: str) -> bool:
+    sets, args = [], []
+    for k, v in changes_.items():
+        if k in _RFP_EDITABLE and v is not None:
+            sets.append(f"{_RFP_EDITABLE[k]} = ?")
+            args.append(crypto.enc(json.dumps(v, ensure_ascii=False)) if k == "reqs" else v)
+    if not sets:
+        return rfp(rfp_id, with_content=False) is not None
+    with _lock:
+        n = conn().execute(
+            f"UPDATE {T_RFP} SET {', '.join(sets)}, LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE RFP_ID = ? AND USE_YN = 'Y'",
+            tuple(args + [now(), user_id, rfp_id])).rowcount
+    return n > 0
+
+
+def delete_rfp(rfp_id: int, user_id: str) -> bool:
+    with _lock:
+        n = conn().execute(
+            f"UPDATE {T_RFP} SET USE_YN = 'N', LST_CHG_DTM = ?, LST_CHG_ID = ? WHERE RFP_ID = ? AND USE_YN = 'Y'",
+            (now(), user_id, rfp_id)).rowcount
     return n > 0

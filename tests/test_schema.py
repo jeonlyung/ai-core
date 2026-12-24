@@ -30,7 +30,7 @@ def test_schema_follows_naming_standard():
     store.ping()
     tables = store.query("SELECT TABLE_NAME AS t, TABLE_COMMENT AS c, TABLE_COLLATION AS col "
                          "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1")
-    assert len(tables) == 15
+    assert len(tables) == 16
     for t in tables:
         assert re.fullmatch(r"TB_AI_[A-Z0-9_]+_[MFH]", t["t"]), f"테이블 이름 규칙 위반: {t['t']}"
         assert t["c"].strip(), f"테이블 주석 없음: {t['t']}"
