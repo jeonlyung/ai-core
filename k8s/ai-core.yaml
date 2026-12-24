@@ -20,7 +20,7 @@ spec:
       # ollama.yaml 과 같은 방식: 공인 인증서(certifi) + (있으면) ConfigMap corp-ca 를 합쳐 SSL_CERT_FILE 로 쓴다.
       initContainers:
         - name: build-ca-bundle
-          image: ghcr.io/jeonlyung/ai-core:v0.7.6
+          image: ghcr.io/jeonlyung/ai-core:v0.7.7
           imagePullPolicy: IfNotPresent
           command:
             - sh
@@ -39,7 +39,7 @@ spec:
               readOnly: true
       containers:
         - name: ai-core
-          image: ghcr.io/jeonlyung/ai-core:v0.7.6
+          image: ghcr.io/jeonlyung/ai-core:v0.7.7
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8010
