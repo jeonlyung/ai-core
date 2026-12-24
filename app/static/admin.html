@@ -173,7 +173,8 @@
     <div class="grp">지식 · 문서</div>
     <button data-tab="kb" data-ico="book">지식베이스</button>
 
-    <div class="grp">설계서 자동 작성</div>
+    <div class="grp">SI 문서 작성</div>
+    <button data-tab="write" data-ico="pen">문서 작성 <span class="new">NEW</span></button>
     <button data-tab="tpl" data-ico="layout">문서 양식</button>
     <button data-tab="train" data-ico="pair">문서 학습 데이터</button>
 
@@ -299,11 +300,59 @@
     </div>
   </section>
 
+  <!-- ───────── 문서 작성 ───────── -->
+  <section id="tab-write" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="pen"></div><div>
+      <div class="crumb">SI 문서 작성</div><h2>문서 작성</h2>
+      <p>문서 종류를 고르고 요청을 적으면 AI가 초안을 씁니다. <b>입력 자료</b>(정의서, 요구사항 등)를 주면 그 내용을 양식에 옮겨 채우고, <b>이번 양식</b>을 주면 저장된 기본 양식 대신 그 양식을 따릅니다. 결과는 고친 뒤 Markdown이나 Excel로 받습니다.</p></div></div>
+    <ol class="guide">
+      <li><b>문서 종류 고르기</b>종류마다 기본 양식이 있습니다 (문서 양식 메뉴에서 변경)</li>
+      <li><b>요청 적기</b>예: "주문·결제 테이블 정의서 초안 만들어줘"</li>
+      <li><b>자료·양식 붙이기 (선택)</b>없으면 요청만으로 뼈대를 쓰고 모르는 값은 "확인 필요"로 남깁니다</li>
+      <li><b>검토 후 내려받기</b>Excel은 표마다 시트 하나로 나옵니다</li>
+    </ol>
+    <div class="row">
+      <div class="col panel">
+        <div class="panel-title"><span class="num">1</span><h3>요청</h3></div>
+        <div class="form">
+          <label class="field" style="flex:1">문서 종류<select id="wr-type"></select></label>
+        </div>
+        <label class="field">요청<textarea id="wr-req" rows="3" placeholder="예: 쇼핑몰 주문·결제 테이블 정의서 초안 만들어줘. MariaDB 기준으로"></textarea></label>
+
+        <div class="panel-title" style="margin-top:16px"><span class="num">2</span><h3>입력 자료 <span class="sub">(선택, 여러 개 가능)</span></h3></div>
+        <input type="file" id="wr-mat-file" multiple accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="width:100%">
+        <div id="wr-mat-list" style="margin:6px 0"></div>
+        <textarea id="wr-mat" rows="8" placeholder="파일을 고르면 변환된 내용이 여기 붙습니다. 직접 붙여 넣어도 됩니다"></textarea>
+
+        <details style="margin-top:12px"><summary style="cursor:pointer"><b>이번 양식</b> <span class="sub">(선택: 비우면 저장된 기본 양식)</span></summary>
+          <input type="file" id="wr-tpl-file" accept=".docx,.pdf,.xlsx,.pptx,.md,.markdown,.txt" style="width:100%;margin-top:8px">
+          <textarea id="wr-tpl" rows="6" style="margin-top:6px" placeholder="양식 파일을 고르거나 목차·표 머리를 직접 적으세요"></textarea>
+        </details>
+
+        <div class="form" style="margin-top:12px">
+          <button class="primary" id="wr-go">✨ 문서 작성</button>
+          <span class="msg" id="wr-msg" style="margin-top:0"></span>
+        </div>
+        <div class="sub" id="wr-size"></div>
+      </div>
+      <div class="col panel">
+        <div class="panel-title"><span class="num">3</span><h3>결과</h3><span class="spacer"></span>
+          <button class="sm" id="wr-copy">복사</button>
+          <button class="sm" id="wr-md">Markdown</button>
+          <button class="sm primary" id="wr-xlsx">Excel 내려받기</button></div>
+        <div class="sub">바로 고칠 수 있습니다. 내려받기는 고친 내용 기준입니다.</div>
+        <textarea id="wr-out" rows="30" style="margin-top:6px" placeholder="작성 결과가 여기 나옵니다"></textarea>
+        <div class="sub" id="wr-meta" style="margin-top:6px"></div>
+        <div id="wr-cites"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ───────── 문서 양식 ───────── -->
   <section id="tab-tpl" hidden>
     <div class="page-head"><div class="page-ico" data-ico="layout"></div><div>
-      <div class="crumb">설계서 자동 작성 · 1단계</div><h2>문서 양식</h2>
-      <p>AI가 만드는 설계서의 <b>목차와 표 구성</b>을 회사 양식으로 바꿉니다. 프롬프트의 <code>[양식]</code> 구역만 교체해 새 버전을 만들고, 나머지 작성 규칙은 그대로 둡니다.</p></div></div>
+      <div class="crumb">SI 문서 작성</div><h2>문서 양식</h2>
+      <p>AI가 만드는 문서(설계서, 테이블 정의서 등)의 <b>목차와 표 구성</b>을 문서 종류별로 회사 양식으로 바꿉니다. 프롬프트의 <code>[양식]</code> 구역만 교체해 새 버전을 만들고, 나머지 작성 규칙은 그대로 둡니다.</p></div></div>
     <ol class="guide">
       <li><b>양식 파일 고르기</b>회사 설계서 템플릿 (Word·Excel 등)</li>
       <li><b>예시 내용 지우기</b>목차·표 머리만 남기세요. 내용이 길면 AI가 그대로 베낍니다</li>
@@ -329,7 +378,7 @@
   <!-- ───────── 문서 학습 데이터 ───────── -->
   <section id="tab-train" hidden>
     <div class="page-head"><div class="page-ico" data-ico="pair"></div><div>
-      <div class="crumb">설계서 자동 작성 · 2단계 (선택)</div><h2>문서 학습 데이터</h2>
+      <div class="crumb">SI 문서 작성 · 고급 (선택)</div><h2>문서 학습 데이터</h2>
       <p><b>분석서(입력) → 설계서(정답)</b> 짝을 모읍니다. 전용 모델을 파인튜닝(LoRA)할 때 쓰는 자료입니다. 지식베이스(kb_design)와 양식만으로 품질이 부족할 때 진행하세요.</p></div></div>
     <ol class="guide">
       <li><b>짝 만들기</b>분석서 파일과 그에 맞는 설계서 파일을 올리거나, "AI 초안 만들기" 후 고치기</li>
@@ -603,7 +652,8 @@ async function download(path, filename){
 /* ───────── 탭 ───────── */
 const LOADERS = {dash:loadDash, logs:()=>loadLogs(0), prompts:loadPrompts, models:loadModels,
                  rules:loadRules, ml:loadMl, sec:loadSec,
-                 eval:loadEval, ft:loadFt, train:loadPairs, flows:loadFlows, kb:loadKb, changes:loadChanges};
+                 eval:loadEval, ft:loadFt, train:loadPairs, flows:loadFlows, kb:loadKb, changes:loadChanges,
+                 write:loadDocTypes, tpl:loadDocTypes};
 function showTab(name){
   if(!document.getElementById('tab-'+name)) name = 'chat';
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
@@ -631,6 +681,7 @@ const ICO = {
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   history:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
   lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  pen:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
 };
 document.querySelectorAll('[data-ico]').forEach(el=>el.insertAdjacentHTML('afterbegin',
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[el.dataset.ico]||''}</svg>`));
@@ -1309,6 +1360,74 @@ $('#kd-save').onclick = async () => {
 $('#reload-all').onclick = async () => {
   try{ const j = await api('/admin/api/reload',{method:'POST'}); alert(`재색인 ${j.chunks} 청크 · 워크플로우 ${j.workflows}개`); loadKb(); }
   catch(e){ fail($('#kblist'), e); }
+};
+
+/* ───────── 문서 작성 ───────── */
+// 문서 종류 = doc_<종류> 프롬프트. 문서 양식 메뉴의 선택 목록도 같이 채운다 (design_doc 은 분석서 → 종합 설계서)
+async function loadDocTypes(){
+  try{
+    const ps = (await api('/admin/api/prompts')).filter(p=>p.name.startsWith('doc_') || p.name === 'design_doc');
+    const keep = (sel, opts) => { const v = $(sel).value; $(sel).innerHTML = opts; if([...$(sel).options].some(o=>o.value===v)) $(sel).value = v; };
+    keep('#wr-type', ps.filter(p=>p.name.startsWith('doc_')).map(p=>`<option value="${esc(p.name.slice(4))}">${esc(p.description)}</option>`).join(''));
+    keep('#tp-name', ps.map(p=>`<option value="${esc(p.name)}">${esc(p.name)} — ${esc(p.description)}</option>`).join(''));
+  }catch(e){ fail($('#wr-msg'), e); }
+}
+const WR_LIMIT = 24000;  // 입력 자료+양식 대략 한도 (모델 길이 16K 토큰 중 출력 몫을 빼고)
+function wrSize(){
+  const n = $('#wr-mat').value.length + $('#wr-tpl').value.length;
+  $('#wr-size').innerHTML = n ? `입력 자료+양식 ${n.toLocaleString()}자` + (n > WR_LIMIT ? ` <span class="warn">⚠ 너무 깁니다 (${WR_LIMIT.toLocaleString()}자 이하 권장). 필요한 부분만 남기세요</span>` : '') : '';
+}
+$('#wr-mat').oninput = wrSize; $('#wr-tpl').oninput = wrSize;
+$('#wr-mat-file').onchange = async () => {
+  const files = [...$('#wr-mat-file').files];
+  for(const f of files){
+    $('#wr-msg').innerHTML = `<span class="muted">${esc(f.name)} 변환 중…</span>`;
+    try{
+      const j = await api('/admin/api/convert', {method:'POST', body:JSON.stringify({filename:f.name, content_b64:await fileB64(f)})});
+      const cur = $('#wr-mat').value.trim();
+      $('#wr-mat').value = (cur ? cur + '\n\n' : '') + `<!-- 자료: ${f.name} -->\n` + j.markdown;
+      $('#wr-mat-list').insertAdjacentHTML('beforeend', `<span class="tag ok">${esc(f.name)} · ${j.chars.toLocaleString()}자</span>`);
+      $('#wr-msg').innerHTML = piiText(j.pii).replace('지우고 저장하세요', '모델에 보내기 전 가려집니다');
+    }catch(e){ fail($('#wr-msg'), e); }
+  }
+  $('#wr-mat-file').value = ''; wrSize();
+};
+$('#wr-tpl-file').onchange = async () => {
+  const j = await convertFile($('#wr-tpl-file'), $('#wr-msg')); if(!j) return;
+  $('#wr-tpl').value = j.markdown; wrSize();
+};
+$('#wr-go').onclick = async () => {
+  const q = $('#wr-req').value.trim();
+  if(!$('#wr-type').value){ $('#wr-msg').innerHTML = '<span class="bad">문서 종류가 없습니다</span>'; return; }
+  if(!q){ $('#wr-msg').innerHTML = '<span class="bad">요청을 적어 주세요</span>'; return; }
+  const b = $('#wr-go'); b.disabled = true;
+  const t0 = Date.now(), tick = setInterval(()=>{ $('#wr-msg').innerHTML = `<span class="muted">작성 중… ${Math.round((Date.now()-t0)/1000)}초 (긴 문서는 1~3분)</span>`; }, 1000);
+  try{
+    const j = await api('/v1/workflows/si_doc/run', {method:'POST', body:JSON.stringify({inputs:{
+      question:q, doc_type:$('#wr-type').value, materials:$('#wr-mat').value, template:$('#wr-tpl').value}})});
+    const err = (j.steps||[]).find(s=>s.status==='error');
+    $('#wr-out').value = j.answer || '';
+    $('#wr-msg').innerHTML = err ? `<span class="bad">${esc(err.detail)}</span>`
+      : j.degraded ? '<span class="warn">모델 호출 실패: 검색 결과만 왔습니다. LLM 연결을 확인하세요</span>'
+      : `<span class="ok">완료 (${Math.round((Date.now()-t0)/1000)}초)</span>`;
+    $('#wr-meta').textContent = `${j.model||''} · 출력 ${j.usage?.completion_tokens??'-'}토큰 · ${(j.prompt_versions||[]).join(', ')}` + (j.masked?.length ? ` · 가린 개인정보: ${j.masked.join(', ')}` : '');
+    $('#wr-cites').innerHTML = (j.citations||[]).length ? '<div class="sub" style="margin-top:6px">참고한 작성 표준·예시</div>' + j.citations.map(c=>`<span class="tag">${esc(c.doc_id)} ${esc(c.section)}</span>`).join('') : '';
+  }catch(e){ fail($('#wr-msg'), e); }
+  finally{ clearInterval(tick); b.disabled = false; }
+};
+function wrName(){ return ($('#wr-out').value.match(/^#\s+(.+)$/m)?.[1] || $('#wr-type').selectedOptions[0]?.textContent || '문서').replace(/[\\/:*?"<>|]/g,'_').slice(0,80); }
+function saveBlob(blob, filename){
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), {href:url, download:filename});
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 2000);
+}
+$('#wr-copy').onclick = async () => { try{ await navigator.clipboard.writeText($('#wr-out').value); $('#wr-msg').innerHTML = '<span class="ok">복사했습니다</span>'; }catch{ $('#wr-out').select(); } };
+$('#wr-md').onclick = () => { if($('#wr-out').value.trim()) saveBlob(new Blob([$('#wr-out').value], {type:'text/markdown'}), wrName()+'.md'); };
+$('#wr-xlsx').onclick = async () => {
+  const md = $('#wr-out').value; if(!md.trim()){ $('#wr-msg').innerHTML = '<span class="bad">결과가 없습니다</span>'; return; }
+  const r = await fetch('/admin/api/export/xlsx', {method:'POST', headers:H(), body:JSON.stringify({markdown:md, filename:wrName()})});
+  if(!r.ok){ $('#wr-msg').innerHTML = `<span class="bad">Excel 만들기 실패 (${r.status})</span>`; return; }
+  saveBlob(await r.blob(), wrName()+'.xlsx');
 };
 
 /* ───────── 양식 올리기 (프롬프트 탭) ───────── */
