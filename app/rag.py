@@ -77,23 +77,103 @@ def parse_document(raw: str, *, doc_id: str, title: str, kb: str = "kb_public") 
     related = [r.strip() for r in meta.get("related", "").strip("[]").split(",") if r.strip()]
 
     chunks: list[Chunk] = []
-    section = "서두"
+    path: list[tuple[int, str]] = []  # 지금 위치의 제목들 [(단계, 제목)]
     buf: list[str] = []
 
     def flush() -> None:
-        text = "\n".join(buf).strip()
-        if text:
-            chunks.append(Chunk(doc_id, title, section, kb, text, related=related))
+        section = " > ".join(t for _, t in path) or "서두"
+        parts = _split_long(buf)
+        for i, text in enumerate(parts, 1):
+            name = f"{section} ({i}/{len(parts)})" if len(parts) > 1 else section
+            chunks.append(Chunk(doc_id, title, name, kb, text, related=related))
 
     for line in body.splitlines():
-        if line.startswith("## "):
+        h = _HEAD.match(line)
+        if h:
             flush()
-            section = line[3:].strip()
+            level = len(h.group(1))
+            path = [p for p in path if p[0] < level] + [(level, h.group(2).strip())]
             buf = []
         else:
             buf.append(line)
     flush()
     return chunks
+
+
+# 제목은 # ~ ###### 모두 (Word 제목1=#, PowerPoint 슬라이드 제목=#, Excel 시트=##)
+_HEAD = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+CHUNK_MAX = 1200    # 이보다 긴 구역은 다시 자른다 (제목 없는 PDF·긴 시트가 통째로 한 조각이 되지 않게)
+CHUNK_TARGET = 900  # 다시 자를 때 한 조각 목표 길이
+CHUNK_OVERLAP = 200  # 앞 조각 마지막 문단이 이보다 짧으면 다음 조각 앞에도 붙인다 (경계에서 문맥이 끊기지 않게)
+
+
+def _blocks(lines: list[str]) -> list[list[str]]:
+    """빈 줄로 나눈 문단, 연속된 | 줄은 표 하나로 묶는다."""
+    out: list[list[str]] = []
+    cur: list[str] = []
+    in_table = False
+    for ln in lines:
+        is_row = ln.lstrip().startswith("|")
+        if not ln.strip() or is_row != in_table:
+            if cur:
+                out.append(cur)
+            cur = []
+        in_table = is_row
+        if ln.strip():
+            cur.append(ln)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _split_long(lines: list[str]) -> list[str]:
+    text = "\n".join(lines).strip()
+    if not text:
+        return []
+    if len(text) <= CHUNK_MAX:
+        return [text]
+    # 1) 너무 큰 블록을 먼저 쪼갠다: 표는 행 묶음마다 머리(첫 두 줄)를 다시 붙이고, 글은 줄·글자 단위로
+    units: list[str] = []
+    for blk in _blocks(lines):
+        joined = "\n".join(blk)
+        if len(joined) <= CHUNK_TARGET:
+            units.append(joined)
+        elif blk[0].lstrip().startswith("|") and len(blk) > 2:
+            head, rows, cur = blk[:2], blk[2:], []
+            for r in rows:
+                if cur and len("\n".join(head + cur + [r])) > CHUNK_TARGET:
+                    units.append("\n".join(head + cur))
+                    cur = []
+                cur.append(r)
+            if cur:
+                units.append("\n".join(head + cur))
+        else:
+            cur = ""
+            for ln in blk:
+                while len(ln) > CHUNK_TARGET:  # 줄바꿈 없는 긴 글 (PDF 에서 흔함)
+                    if cur:
+                        units.append(cur)
+                        cur = ""
+                    units.append(ln[:CHUNK_TARGET])
+                    ln = ln[CHUNK_TARGET:]
+                if cur and len(cur) + len(ln) + 1 > CHUNK_TARGET:
+                    units.append(cur)
+                    cur = ""
+                cur = f"{cur}\n{ln}" if cur else ln
+            if cur:
+                units.append(cur)
+    # 2) 목표 길이까지 이어 붙인다. 짧은 마지막 단위는 다음 조각 앞에도 넣는다 (표 조각은 제외)
+    parts: list[str] = []
+    cur_units: list[str] = []
+    for u in units:
+        if cur_units and len("\n\n".join(cur_units + [u])) > CHUNK_TARGET:
+            parts.append("\n\n".join(cur_units))
+            last = cur_units[-1]
+            cur_units = [last] if len(last) <= CHUNK_OVERLAP and not last.lstrip().startswith("|") else []
+        cur_units.append(u)
+    if cur_units:
+        parts.append("\n\n".join(cur_units))
+    return parts
 
 
 def load_documents(docs_dir: Path) -> list[Chunk]:

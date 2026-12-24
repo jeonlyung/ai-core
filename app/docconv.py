@@ -8,6 +8,7 @@ HWP 는 변환기가 없어 한글에서 Word/PDF 로 저장해 올리도록 안
 from __future__ import annotations
 
 import io
+import re
 from pathlib import PurePath
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -49,7 +50,62 @@ def to_markdown(filename: str, data: bytes) -> str:
     text = _tidy((text or "").replace("\\_", "_"))
     if not text.strip():
         raise DocConvError("변환 결과가 비어 있습니다. 스캔한 이미지 PDF 는 글자를 읽을 수 없습니다")
+    # 검색 조각은 제목(#) 단위로 잘린다. 형식마다 제목이 빠지는 경우를 메워 준다
+    if ext == ".pptx":
+        text = _pptx_slides(text)
+    elif ext in (".docx", ".pdf") and not _HEADING.search(text):
+        text = _infer_headings(text)
     return text
+
+
+_HEADING = re.compile(r"^#{1,6} ", re.M)
+_SLIDE = re.compile(r"^<!-- Slide number: (\d+) -->$")
+
+
+def _pptx_slides(text: str) -> str:
+    """슬라이드 번호 주석을 지우고, 제목 없는 슬라이드에는 '# 슬라이드 N' 을 넣는다 (슬라이드 제목과 같은 단계) (슬라이드 = 조각)."""
+    out: list[str] = []
+    pending: str | None = None
+    for ln in text.split("\n"):
+        m = _SLIDE.match(ln.strip())
+        if m:
+            pending = m.group(1)
+            continue
+        if pending and ln.strip():
+            if not _HEADING.match(ln):
+                out.append(f"# 슬라이드 {pending}")
+            pending = None
+        out.append(ln)
+    return _tidy("\n".join(out))
+
+
+# 제목 스타일 없이 만든 Word·PDF 에서 제목처럼 생긴 짧은 줄 (문장으로 끝나지 않는 것만)
+_LIKE_TITLE = re.compile(
+    r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.|[가-하]\.|제\s*\d+\s*[장절])\s+\S.{0,48}$")
+_ARTICLE = re.compile(r"^(제\s*\d+\s*조(?:의\s*\d+)?\s*\([^)]{1,30}\))\s*(.*)$")  # 제1조(목적) 본문...
+_BOLD_LINE = re.compile(r"^\*\*([^*]{1,60})\*\*$")
+
+
+def _infer_headings(text: str) -> str:
+    """제목 정보가 없는 문서에서 '1. 개요', '제1조(목적)', 굵은 글씨 한 줄을 ## 제목으로 올린다.
+    shortcut: 모양으로만 판단해 번호 붙은 짧은 목록 줄도 제목이 될 수 있다. 저장 전에 변환 결과를 사람이 고친다."""
+    out: list[str] = []
+    for ln in text.split("\n"):
+        t = ln.strip()
+        m = _ARTICLE.match(t)
+        if m:
+            out.append(f"## {m.group(1)}")
+            if m.group(2):
+                out.append(m.group(2))
+            continue
+        b = _BOLD_LINE.match(t)
+        if b:
+            out.append(f"## {b.group(1).strip()}")
+        elif _LIKE_TITLE.match(t) and "|" not in t and not re.search(r"(다|[.。!?:;,])$", t):
+            out.append(f"## {t}")
+        else:
+            out.append(ln)
+    return "\n".join(out)
 
 
 def _tidy(text: str) -> str:
