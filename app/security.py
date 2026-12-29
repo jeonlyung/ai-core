@@ -14,6 +14,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -56,6 +57,40 @@ def _make_user(uid: str, name: str, dept: str, role: str) -> User:
     kbs = list(raw.get("all_kbs", [])) if "*" in r["kbs"] else list(r["kbs"])
     return User(id=uid, name=name, dept=dept, role=role,
                 kbs=kbs, tools=list(r["tools"]), workflows=list(r["workflows"]))
+
+
+def _url_parts(url: str) -> tuple[str, str, int | None, str]:
+    p = urlsplit(url.strip())
+    return p.scheme.lower(), (p.hostname or "").lower().rstrip("."), p.port, p.path or "/"
+
+
+def url_allowed(url: str, allowlist: list[str] | None = None) -> bool:
+    """밖으로 부르는 주소가 허용 목록 안인지. 글자 앞부분이 아니라 주소를 풀어서 비교한다.
+
+    · 스킴(http/https)과 호스트가 정확히 같아야 한다  (http://localhost.evil.com, http://localhost@evil.com 차단)
+    · 허용 항목에 포트가 있으면 포트도 같아야 하고, 없으면 그 호스트의 어느 포트든 된다
+    · 허용 항목에 경로가 있으면 그 경로 아래만 된다  (https://api.x.com/v1 → /v1/... 만, /v10 은 안 됨)
+    """
+    try:
+        scheme, host, port, path = _url_parts(url)
+    except ValueError:  # 포트가 숫자가 아님 등
+        return False
+    if scheme not in ("http", "https") or not host:
+        return False
+    # /v1/../admin 처럼 경로를 거슬러 허용 경로 밖으로 나가는 것 차단 (%2e 로 감춘 것 포함)
+    if any(seg in (".", "..") for seg in path.split("/")) or "%2e" in path.lower():
+        return False
+    for item in settings.http_allowlist if allowlist is None else allowlist:
+        try:
+            a_scheme, a_host, a_port, a_path = _url_parts(item)
+        except ValueError:
+            continue
+        if (scheme, host) != (a_scheme, a_host) or (a_port is not None and port != a_port):
+            continue
+        base = a_path.rstrip("/")
+        if not base or path == base or path.startswith(base + "/"):
+            return True
+    return False
 
 
 def roles() -> list[str]:

@@ -25,6 +25,7 @@ import yaml
 
 from . import listing_ml, store
 from .config import ROOT, settings
+from .security import url_allowed
 
 MODELS_FILE = ROOT / "app" / "ml_models.yaml"
 FEATURE_TYPES = ("number", "bool", "string", "category")
@@ -58,7 +59,7 @@ def _check_version_body(b: dict, *, allow_trained: bool = False) -> dict:
         url = str(b.get("endpoint", "")).strip()
         if not url.startswith(("http://", "https://")):
             raise MLError("endpoint 는 http(s) 주소")
-        if not any(url.startswith(p) for p in settings.http_allowlist):
+        if not url_allowed(url):
             raise MLError(f"허용 목록(http_allowlist)에 없는 주소입니다: {url}")
         return {"kind": "http", "endpoint": url, "note": str(b.get("note", ""))}
     raise MLError("kind 는 http 또는 builtin (trained 는 학습 버튼으로만 만든다)")
@@ -319,7 +320,7 @@ def _coerce(f: dict, raw: Any) -> Any:
 
 
 async def _call_http(url: str, name: str, version: str, features: dict) -> dict:
-    if not any(url.startswith(p) for p in settings.http_allowlist):  # 등록 후 허용목록이 바뀐 경우
+    if not url_allowed(url):  # 등록 후 허용목록이 바뀐 경우
         raise MLError(f"허용 목록에 없는 주소: {url}")
     async with httpx.AsyncClient(timeout=settings.ml_timeout) as cli:
         r = await cli.post(url, json={"model": name, "version": version, "features": features})

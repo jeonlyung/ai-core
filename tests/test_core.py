@@ -65,6 +65,25 @@ async def test_post_filter_drops_out_of_scope_chunks():
 # --- 도구 -----------------------------------------------------------------
 
 
+def test_url_allowlist_compares_host_not_prefix():
+    from app.security import url_allowed
+
+    allow = ["http://localhost", "https://api.example.com/v1", "http://10.0.0.5:8080"]
+    ok = ["http://localhost/x", "http://localhost:9/predict", "HTTP://LOCALHOST./a", "https://api.example.com/v1",
+          "https://api.example.com/v1/items?q=1", "http://10.0.0.5:8080/p"]
+    bad = ["http://localhost.evil.com/x", "http://localhost@evil.com/x", "https://api.example.com/v10",
+           "https://api.example.com/", "http://api.example.com/v1/x", "http://10.0.0.5:9090/p", "file:///etc/passwd",
+           "http://localhost:abc/", "https://api.example.com/v1/../admin", "https://api.example.com/v1/%2e%2e/admin", ""]
+    assert all(url_allowed(u, allow) for u in ok)
+    assert not any(url_allowed(u, allow) for u in bad)
+
+
+@pytest.mark.asyncio
+async def test_http_call_blocks_lookalike_host():
+    r = await tools.call_tool(ctx("admin-token"), "http_call", {"url": "http://localhost.evil.example.net/x"})
+    assert not r.ok and "허용되지 않은 주소" in r.error
+
+
 @pytest.mark.asyncio
 async def test_http_call_blocks_non_allowlisted_host():
     r = await tools.call_tool(ctx("admin-token"), "http_call", {"url": "https://evil.example.net/x"})

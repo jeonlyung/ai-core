@@ -16,6 +16,7 @@ import httpx
 from . import store
 from .config import settings
 from .llm import get_llm
+from .security import url_allowed
 
 log = logging.getLogger("aicore.alerts")
 MIN_SAMPLES = 5
@@ -68,7 +69,7 @@ async def notify() -> int:
     url = settings.alert_webhook_url
     if not url:
         return 0
-    if not any(url.startswith(p) for p in settings.http_allowlist):
+    if not url_allowed(url):
         log.warning("alert_webhook_url 이 http_allowlist 에 없어 보내지 않습니다")
         return 0
     now = time.time()
