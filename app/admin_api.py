@@ -592,7 +592,8 @@ def kb_doc_save(doc_id: Annotated[str, Path(pattern=_ID)], body: KbDocIn, user: 
     store.log_change(user.id, "kb", doc_id, "save", {"kb": body.kb, "title": body.title, "chars": len(body.content)})
     sections = sum(1 for c in getattr(get_rag(), "chunks", []) if c.doc_id == doc_id)
     return {"ok": True, "doc_id": doc_id, "sections": sections, "chunks": total,
-            "note": "외부 RAG 제품 모드에서는 이 문서가 검색에 들어가지 않습니다" if settings.rag_mode == "http" else ""}
+            "note": "저장했지만 RAG 솔루션에 보내지 못했습니다. 솔루션이 살아나면 '다시 읽기'를 눌러 주세요"
+                    if settings.rag_mode == "http" and total < 0 else ""}
 
 
 @router.delete("/kb/docs/{doc_id}")

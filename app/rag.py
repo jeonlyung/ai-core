@@ -435,17 +435,58 @@ class HybridRag(MockRag):
 
 
 class HttpRag:
-    """외부 RAG 제품용 어댑터. 엔드포인트·필드명은 제품 스펙에 맞춰 바꾼다."""
+    """RAG 솔루션 서버(rag_server) 어댑터. 다른 제품이면 엔드포인트·필드명만 맞춘다.
 
-    def __init__(self) -> None:
+    문서의 기준은 ai-core(배포 파일 data/docs + 관리자 콘솔 DB)이고, 재색인 때 /v1/sync 로 통째로 맞춘다.
+    """
+
+    SOURCE = "ai-core"
+
+    def __init__(self, *, background: bool = True) -> None:
         self.base = settings.rag_base_url.rstrip("/")
         self.key = settings.rag_api_key
+        self.chunks: list[Chunk] = []  # 솔루션이 들고 있어 여기는 비어 있다
+        if background:  # 배포로 바뀐 파일 문서를 시작할 때 한 번 보낸다. 솔루션이 꺼져 있어도 ai-core 는 뜬다
+            threading.Thread(target=self.reindex, daemon=True).start()
+
+    @property
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.key}"} if self.key else {}
+
+    def _documents(self) -> list[dict[str, str]]:
+        out = []
+        for path in sorted(settings.docs_dir.glob("*.md")):
+            raw = path.read_text(encoding="utf-8")
+            first = parse_document(raw, doc_id=path.stem, title=path.stem)[:1]  # 머리말의 doc_id·title·kb
+            if first:
+                out.append({"doc_id": first[0].doc_id, "title": first[0].title, "kb": first[0].kb, "content": raw})
+        from . import store
+
+        try:
+            out += [{"doc_id": r["doc_id"], "title": r["title"], "kb": r["kb"], "content": r["content"] or ""}
+                    for r in store.kb_docs(with_content=True)]
+        except Exception as e:  # noqa: BLE001
+            log.warning("DB 문서를 못 읽어 파일 문서만 보냅니다: %s", type(e).__name__)
+        return out
+
+    def reindex(self) -> int:
+        """ai-core 문서 전체를 솔루션과 맞춘다. 실패하면 -1 (문서는 DB 에 남아 있어 다음 재색인 때 다시 보낸다)."""
+        # shortcut: 문서 하나를 고쳐도 전체를 보낸다 (솔루션이 바뀐 조각만 임베딩하므로 비용은 전송뿐). 수천 건이 넘으면 변경분만 보내게
+        try:
+            r = httpx.post(f"{self.base}/v1/sync", json={"source": self.SOURCE, "documents": self._documents()},
+                           headers=self._headers, timeout=120)
+            r.raise_for_status()
+            return int(r.json().get("chunks", -1))
+        except Exception as e:  # noqa: BLE001
+            log.warning("RAG 솔루션에 문서를 보내지 못했습니다: %s", type(e).__name__)
+            return -1
 
     async def search(self, query: str, kbs: list[str], top_k: int = 6) -> list[Chunk]:
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        if not kbs:
+            return []
         payload = {"query": query, "knowledge_bases": kbs, "top_k": top_k}
         async with httpx.AsyncClient(timeout=20) as cli:
-            r = await cli.post(f"{self.base}/v1/search", json=payload, headers=headers)
+            r = await cli.post(f"{self.base}/v1/search", json=payload, headers=self._headers)
             r.raise_for_status()
             body = r.json()
         out = []
@@ -462,11 +503,14 @@ class HttpRag:
             )
         return out
 
-    def reindex(self) -> int:  # 제품이 알아서 함
-        return -1
-
     def knowledge_bases(self) -> dict[str, int]:
-        return {}
+        try:
+            r = httpx.get(f"{self.base}/v1/knowledge_bases", headers=self._headers, timeout=10)
+            r.raise_for_status()
+            return {str(k): int(v) for k, v in r.json().items()}
+        except Exception as e:  # noqa: BLE001
+            log.warning("RAG 솔루션 지식베이스 목록을 못 읽었습니다: %s", type(e).__name__)
+            return {}
 
 
 _rag: MockRag | HttpRag | None = None

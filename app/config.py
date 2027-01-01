@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     vector_dir: Path = ROOT / "data" / "vector"
     vector_min_score: float = 0.45  # 코사인 유사도가 이보다 낮은 벡터 결과는 버린다 (벡터는 엉뚱해도 항상 k 개를 돌려주므로)
 
-    # --- 재정렬 (hybrid) ----------------------------------------------------
+    # --- RAG 솔루션 서버(rag_server) 전용 ----------------------------------
+    rag_db_path: Path = ROOT / "data" / "rag" / "rag.db"  # 솔루션이 받은 문서 원문 (SQLite)
     rerank_enabled: bool = True
     rerank_repo: str = "onnx-community/bge-reranker-v2-m3-ONNX"  # Hugging Face 저장소 (처음 한 번 받아 HF_HOME 에 둔다)
     rerank_file: str = "onnx/model_int8.onnx"  # int8: 571MB, CPU 에서 원본과 순위 거의 같음
