@@ -14,3 +14,4 @@ value.env
 certs/
 *.pem
 *.crt
+data/vector/

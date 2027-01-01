@@ -57,6 +57,8 @@ async def _housekeeping() -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI):
+    # 검색 준비(문서 읽기 → 벡터 색인·재정렬 모델은 뒤에서)를 첫 질문이 아니라 시작할 때 한다
+    await asyncio.to_thread(get_rag)
     task = asyncio.create_task(_housekeeping())
     yield
     task.cancel()
@@ -438,7 +440,9 @@ async def readyz() -> JSONResponse:
     body = {
         "llm": llm,
         "rag": {"mode": settings.rag_mode, "knowledge_bases": kb,
-                "chunks": sum(kb.values()) if kb else None},
+                "chunks": sum(kb.values()) if kb else None,
+                "vector": getattr(get_rag(), "vector_ready", None),
+                "vector_chunks": getattr(get_rag(), "vector_count", None)},
         "workflows": get_workflows().names(),
         "db": store.ping(),
     }

@@ -67,10 +67,22 @@ class Settings(BaseSettings):
     breaker_reset_sec: float = 30.0
 
     # --- RAG (외부 솔루션) --------------------------------------------
-    rag_mode: str = "mock"  # mock | http
+    rag_mode: str = "mock"  # mock(BM25) | hybrid(BM25 + 벡터, LangChain) | http(외부 제품)
     rag_base_url: str = "http://localhost:9000"
     rag_api_key: str = ""
     max_context_chunks: int = 6
+    # hybrid 모드(로컬 개발 · RAG 솔루션 서버): 임베딩(Ollama, CPU) + 벡터 저장소(Chroma, 파일)
+    embed_base_url: str = "http://ollama:11434"
+    embed_model: str = "bge-m3"
+    vector_dir: Path = ROOT / "data" / "vector"
+    vector_min_score: float = 0.45  # 코사인 유사도가 이보다 낮은 벡터 결과는 버린다 (벡터는 엉뚱해도 항상 k 개를 돌려주므로)
+
+    # --- 재정렬 (hybrid) ----------------------------------------------------
+    rerank_enabled: bool = True
+    rerank_repo: str = "onnx-community/bge-reranker-v2-m3-ONNX"  # Hugging Face 저장소 (처음 한 번 받아 HF_HOME 에 둔다)
+    rerank_file: str = "onnx/model_int8.onnx"  # int8: 571MB, CPU 에서 원본과 순위 거의 같음
+    rerank_candidates: int = 12  # 재정렬할 후보 수. CPU 10코어 기준 12개 × 320토큰 ≈ 1.7초
+    rerank_max_tokens: int = 320
 
     # --- 보안 ---------------------------------------------------------
     masking_enabled: bool = True

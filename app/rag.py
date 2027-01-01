@@ -2,6 +2,7 @@
 
 검색은 외부 솔루션이 맡는다는 전제라, 이 파일은 '그 제품을 어떻게 부르는가'만 담는다.
   * MockRag - 내장 BM25 + 관계 확장 + 재정렬 (제품 없이도 전체 흐름이 돌아가게)
+  * HybridRag - MockRag + 벡터 검색(LangChain Chroma + Ollama 임베딩), RRF 로 합침
   * HttpRag - 외부 RAG 제품 REST 어댑터 (엔드포인트·필드명만 맞추면 교체)
 
 둘을 같은 인터페이스(search / reindex / knowledge_bases)로 두었으므로,
@@ -11,11 +12,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import math
 import re
+import threading
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -213,9 +217,13 @@ class MockRag:
         self.docs_dir = docs_dir or settings.docs_dir
         self.reindex()
 
+    def _load(self) -> list[Chunk]:
+        """문서 출처. RAG 솔루션 서버는 이것만 바꿔 자기 저장소에서 읽는다."""
+        return load_documents(self.docs_dir) + load_db_documents()
+
     # 관리자가 문서를 올리면 호출(= 제품의 '자동 반영'에 해당)
     def reindex(self) -> int:
-        self.chunks = load_documents(self.docs_dir) + load_db_documents()
+        self.chunks = self._load()
         self._tf = [Counter(tokenize(c.title + " " + c.section + " " + c.text)) for c in self.chunks]
         self._len = [sum(t.values()) or 1 for t in self._tf]
         self._avg = sum(self._len) / max(len(self._len), 1)
@@ -287,6 +295,145 @@ class MockRag:
         return dict(sorted(kb.items()))
 
 
+def _chunk_id(c: Chunk) -> str:
+    """내용이 같으면 같은 ID → 재색인 때 바뀐 조각만 다시 임베딩한다."""
+    return hashlib.sha1(f"{c.kb}\x00{c.doc_id}\x00{c.section}\x00{c.text}".encode()).hexdigest()
+
+
+class HybridRag(MockRag):
+    """BM25(키워드) + 벡터(의미) 하이브리드. 벡터 쪽은 LangChain(Chroma + Ollama 임베딩).
+
+    * 조각 나누기·권한 필터·관계 확장은 MockRag 그대로 쓴다.
+    * 두 결과를 RRF(순위 합산)로 합친다: 양쪽 모두 상위인 조각이 맨 위로.
+    * 임베딩은 뒤에서(스레드) 돌고, 준비 전이거나 Ollama 가 죽으면 BM25 만으로 답한다.
+    """
+
+    RRF_K = 60  # RRF 표준값: 1/(60+순위)
+
+    def __init__(self, docs_dir: Path | None = None, *, embeddings=None, persist_dir: Path | None = None,
+                 background: bool = True, reranker=None) -> None:
+        self.reranker = reranker  # 있으면(ready) 마지막에 재정렬 모델로 순서를 다시 매긴다
+        self._embeddings = embeddings
+        self._persist = Path(persist_dir or settings.vector_dir)
+        self._background = background
+        self._vs = None
+        self._lock = threading.Lock()
+        self._by_id: dict[str, int] = {}
+        self.vector_ready = False
+        self.vector_count = 0
+        super().__init__(docs_dir)
+
+    @staticmethod
+    def collection_name(model: str) -> str:
+        """임베딩 모델마다 저장소를 따로: 좌표계가 다른 벡터가 섞이지 않고, 모델을 바꾸면 빈 저장소라 새로 임베딩된다."""
+        return re.sub(r"[^A-Za-z0-9._-]", "-", f"aicore_kb_{model}")[:200].strip("-._")
+
+    @staticmethod
+    def _default_embeddings():
+        if not settings.embed_base_url:
+            raise ValueError("임베딩 주소가 비어 있습니다 (AICORE_EMBED_BASE_URL)")
+        from langchain_ollama import OllamaEmbeddings
+
+        return OllamaEmbeddings(model=settings.embed_model, base_url=settings.embed_base_url)
+
+    def _store(self):
+        if self._vs is None:
+            import chromadb.config
+            from langchain_chroma import Chroma
+
+            emb = self._embeddings or self._default_embeddings()
+            self._vs = Chroma(
+                collection_name=self.collection_name(settings.embed_model),
+                embedding_function=emb, persist_directory=str(self._persist),
+                collection_metadata={"hnsw:space": "cosine"},
+                client_settings=chromadb.config.Settings(anonymized_telemetry=False),  # 사내 문서 서버: 외부 통계 전송 끔
+            )
+        return self._vs
+
+    def reindex(self) -> int:
+        n = super().reindex()
+        chunks = list(self.chunks)
+        self._by_id = {_chunk_id(c): i for i, c in enumerate(chunks)}
+        if self._background:
+            threading.Thread(target=self._sync, args=(chunks,), daemon=True).start()
+        else:
+            self._sync(chunks)
+        return n
+
+    def _sync(self, chunks: list[Chunk]) -> None:
+        """벡터 저장소를 지금 조각과 맞춘다: 없어진 건 지우고 새로 생긴 것만 임베딩."""
+        with self._lock:  # 연달아 올려도 한 번에 하나씩
+            try:
+                vs = self._store()
+                want = {_chunk_id(c): c for c in chunks}
+                have = set(vs.get(include=[])["ids"])
+                if stale := list(have - want.keys()):
+                    vs.delete(ids=stale)
+                new = [k for k in want if k not in have]
+                for i in range(0, len(new), 32):
+                    ids = new[i : i + 32]
+                    vs.add_texts([f"{want[k].title} > {want[k].section}\n{want[k].text}" for k in ids],
+                                 metadatas=[{"kb": want[k].kb, "doc_id": want[k].doc_id} for k in ids], ids=ids)
+                self.vector_count = len(want)
+                self.vector_ready = True
+                log.info("벡터 색인 완료: 전체 %d, 새로 임베딩 %d, 삭제 %d", len(want), len(new), len(stale))
+            except Exception as e:  # noqa: BLE001
+                self.vector_ready = False
+                log.warning("벡터 색인 실패, BM25 만 씁니다: %s: %s", type(e).__name__, e)
+
+    def _vector(self, query: str, kbs: list[str], k: int) -> list[int]:
+        hits = self._vs.similarity_search_with_relevance_scores(query, k=k, filter={"kb": {"$in": list(kbs)}})
+        out = []
+        for d, s in hits:
+            i = self._by_id.get(d.id or "")
+            if i is not None and s >= settings.vector_min_score and self.chunks[i].kb in kbs:  # 권한 post-filter
+                out.append(i)
+        return out
+
+    async def search(self, query: str, kbs: list[str], top_k: int = 6) -> list[Chunk]:
+        r = self.reranker
+        if r is None or not r.ready:
+            return await self._hybrid(query, kbs, top_k)
+        cand = await self._hybrid(query, kbs, max(top_k, settings.rerank_candidates))
+        if len(cand) < 2:
+            return cand[:top_k]
+        try:
+            sc = await asyncio.to_thread(r.scores, query, [f"{c.title} > {c.section}\n{c.text}" for c in cand])
+        except Exception as e:  # noqa: BLE001
+            log.warning("재정렬 실패, 재정렬 없이 돌려줍니다: %s", type(e).__name__)
+            return cand[:top_k]
+        order = sorted(range(len(cand)), key=lambda i: -sc[i])[:top_k]
+        # 점수는 0~1 (로짓 → 시그모이드). 순위만 믿고, 값 자체는 참고용
+        return [replace(cand[i], score=round(1 / (1 + math.exp(-sc[i])), 4)) for i in order]
+
+    async def _hybrid(self, query: str, kbs: list[str], top_k: int) -> list[Chunk]:
+        bm = await super().search(query, kbs, top_k * 2)
+        if not kbs or not self.vector_ready:
+            return bm[:top_k]
+        try:
+            vec = await asyncio.to_thread(self._vector, query, kbs, top_k * 2)
+        except Exception as e:  # noqa: BLE001
+            log.warning("벡터 검색 실패, BM25 만 씁니다: %s", type(e).__name__)
+            return bm[:top_k]
+        score: dict[tuple[str, str], float] = {}
+        pick: dict[tuple[str, str], Chunk] = {}
+        for rank, c in enumerate(bm):
+            key = (c.doc_id, c.section)
+            score[key] = score.get(key, 0) + 1 / (self.RRF_K + rank + 1)
+            pick[key] = c
+        for rank, i in enumerate(vec):
+            c = self.chunks[i]
+            key = (c.doc_id, c.section)
+            score[key] = score.get(key, 0) + 1 / (self.RRF_K + rank + 1)
+            pick.setdefault(key, Chunk(c.doc_id, c.title, c.section, c.kb, c.text, 0.0, c.related))
+        top = sorted(score, key=lambda k: -score[k])[:top_k]
+        out = []
+        for key in top:
+            c = pick[key]
+            out.append(Chunk(c.doc_id, c.title, c.section, c.kb, c.text, round(score[key], 4), c.related))
+        return out
+
+
 class HttpRag:
     """외부 RAG 제품용 어댑터. 엔드포인트·필드명은 제품 스펙에 맞춰 바꾼다."""
 
@@ -328,5 +475,13 @@ _rag: MockRag | HttpRag | None = None
 def get_rag() -> MockRag | HttpRag:
     global _rag
     if _rag is None:
-        _rag = HttpRag() if settings.rag_mode == "http" else MockRag()
+        if settings.rag_mode == "hybrid":
+            from .rerank import Reranker
+
+            rr = Reranker()
+            if settings.rerank_enabled:  # 처음엔 모델(571MB)을 받느라 오래 걸려 뒤에서. 준비 전에는 재정렬 없이 검색
+                threading.Thread(target=rr.load, daemon=True).start()
+            _rag = HybridRag(reranker=rr)
+        else:
+            _rag = HttpRag() if settings.rag_mode == "http" else MockRag()
     return _rag
