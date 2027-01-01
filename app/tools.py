@@ -22,7 +22,7 @@ import httpx
 
 from .config import settings
 from .rag import Chunk, get_rag
-from .security import User, enforce_kb, url_allowed
+from .security import User, enforce_kb
 
 
 @dataclass
@@ -140,7 +140,7 @@ async def search_documents(ctx: ToolContext, query: str, top_k: int | None = Non
 )
 async def http_call(ctx: ToolContext, url: str, method: str = "GET", body: dict | None = None) -> ToolResult:
     t0 = time.perf_counter()
-    if not url_allowed(url):
+    if not any(url.startswith(p) for p in settings.http_allowlist):
         return _fail("http_call", f"허용되지 않은 주소입니다: {url}", t0)
     try:
         async with httpx.AsyncClient(timeout=settings.http_tool_timeout) as cli:
