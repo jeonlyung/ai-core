@@ -160,6 +160,45 @@
   .kbcard .st{display:flex;gap:12px;font-size:11.5px;color:var(--dim)}
   .kbcard .st b{color:var(--ink)}
 
+  /* ── 다듬기: 공통 ── */
+  [hidden]{display:none!important}
+  main > section:not([hidden]){animation:fadein .18s ease-out}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .content{background:radial-gradient(1200px 400px at 70% -120px,color-mix(in srgb,var(--accent) 7%,transparent),transparent)}
+  .page-ico{background:linear-gradient(135deg,var(--accent-soft),color-mix(in srgb,var(--accent-2) 14%,var(--panel)))}
+  .panel{border-radius:16px;transition:box-shadow .2s}
+  .panel:hover{box-shadow:0 1px 2px rgba(16,24,40,.04),0 6px 18px rgba(16,24,40,.06)}
+  tbody tr:hover td, table tr:hover td{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
+  .card{position:relative;overflow:hidden}
+  .card.accent::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+  .card .sub{margin-top:2px}
+  .chips button.on{background:var(--accent);color:#fff}
+  .chips button.on .muted{color:#e0e0ff}
+  *::-webkit-scrollbar{width:10px;height:10px} *::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--dim2) 40%,transparent);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+  *::-webkit-scrollbar-track{background:transparent}
+  .to-app{margin:0 14px 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;
+    background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 30%,transparent),color-mix(in srgb,var(--accent-2) 25%,transparent));
+    color:#fff;text-decoration:none;font-size:12.5px;font-weight:600;border:1px solid #2e3354}
+  .to-app:hover{filter:brightness(1.15)}
+  .empty-box{border:1px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--dim);font-size:12.5px}
+
+  /* ── 검색 점검 ── */
+  .cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-top:6px}
+  .cmp > .empty-box{grid-column:1/-1}
+  .cmp-col{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg)}
+  .cmp-h{display:flex;align-items:baseline;gap:8px;margin:0 2px 8px;flex-wrap:wrap} .cmp-h b{font-size:13.5px}
+  .hit{display:flex;gap:10px;background:var(--panel);border:1px solid var(--line2);border-radius:11px;padding:10px 12px;margin-bottom:8px}
+  .hit .rk,.chunk .rk{width:22px;height:22px;border-radius:7px;background:var(--accent-soft);color:var(--accent);font-size:11.5px;font-weight:700;display:grid;place-items:center;flex:0 0 22px}
+  .hit .bd{min-width:0;flex:1} .hit .hd{font-size:13px} .hit .sn{font-size:12.5px;color:var(--dim);margin:3px 0}
+  .hit .mt{font-size:11px;color:var(--dim2);font-family:ui-monospace,Menlo,monospace}
+  .mv{font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;margin-left:4px}
+  .mv.up{color:var(--ok);background:var(--ok-soft)} .mv.down{color:var(--bad);background:var(--bad-soft)} .mv.new{color:var(--accent);background:var(--accent-soft)}
+  details.chunk{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--panel)}
+  details.chunk summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;list-style:none;font-size:13px}
+  details.chunk summary .tag{margin:0}
+  details.chunk[open] summary{border-bottom:1px solid var(--line2)}
+  details.chunk pre{margin:0;border-radius:0 0 12px 12px;max-height:320px}
+
   @media (max-width:900px){
     body{flex-direction:column}
     aside{width:100%;flex:none;height:auto;position:static}
@@ -174,6 +213,7 @@
 <body>
 <aside>
   <div class="brand"><div class="logo">AI</div><div><b>AI Core 콘솔</b><span>LLM 게이트웨이 · 운영 관리</span></div></div>
+  <a class="to-app" href="/app" target="_blank" rel="noopener">사용자 화면 열기 <span>↗</span></a>
   <nav id="tabs">
     <div class="grp">시작</div>
     <button data-tab="chat" class="on" data-ico="chat">질의 테스트</button>
@@ -181,9 +221,10 @@
 
     <div class="grp">지식 · 문서</div>
     <button data-tab="kb" data-ico="book">지식베이스</button>
+    <button data-tab="rag" data-ico="radar">검색 점검 <span class="new">NEW</span></button>
 
     <div class="grp">SI 문서 작성</div>
-    <button data-tab="rfp" data-ico="search">RFP 분석 <span class="new">NEW</span></button>
+    <button data-tab="rfp" data-ico="search">RFP 분석</button>
     <button data-tab="write" data-ico="pen">문서 작성</button>
     <button data-tab="tpl" data-ico="layout">문서 양식</button>
     <button data-tab="train" data-ico="pair">문서 학습 데이터</button>
@@ -307,6 +348,32 @@
         <div class="sub">DB에 저장된 문서입니다. 누르면 왼쪽에서 고칠 수 있습니다. 배포 파일(<code>data/docs</code>) 문서는 이미지를 새로 만들 때만 바뀝니다.</div>
         <div id="kd-list" class="scroll"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- ───────── 검색 점검 ───────── -->
+  <section id="tab-rag" hidden>
+    <div class="page-head"><div class="page-ico" data-ico="radar"></div><div>
+      <div class="crumb">지식 · 문서</div><h2>검색 점검</h2>
+      <p>AI가 근거를 <b>어떻게 찾는지</b> 확인합니다. 키워드(BM25)와 의미(벡터) 검색을 합친 결과와, 재정렬 모델이 순서를 다시 매긴 결과를 나란히 비교하고, 문서가 어떤 조각으로 나뉘었는지 봅니다.</p></div></div>
+    <div class="cards" id="rag-cards"></div>
+    <div id="rag-note"></div>
+
+    <div class="panel">
+      <div class="panel-title"><span class="num">1</span><h3>검색 비교</h3><span class="spacer"></span><span class="sub">관리자 점검용이라 역할 권한과 상관없이 고른 지식베이스를 모두 검색합니다</span></div>
+      <div class="form">
+        <input id="rag-q" placeholder="예: 강아지가 초콜릿을 먹었어요" style="flex:1 1 320px">
+        <label class="field" style="flex-direction:row;align-items:center;gap:6px">개수<select id="rag-k"><option>3</option><option selected>5</option><option>8</option></select></label>
+        <button class="primary" id="rag-go">검색</button>
+      </div>
+      <div class="chips" id="rag-kbs"></div>
+      <div class="cmp" id="rag-out"><div class="empty-box">질문을 넣고 검색하면 두 방식의 결과가 나란히 나옵니다</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><span class="num">2</span><h3>문서 조각 보기</h3><span class="spacer"></span><span class="sub">검색 결과가 이상하면 먼저 조각이 제대로 나뉘었는지 보세요</span></div>
+      <div class="form"><select id="rag-doc" style="min-width:320px"></select><span class="msg" id="rag-doc-msg"></span></div>
+      <div id="rag-chunks"></div>
     </div>
   </section>
 
@@ -726,7 +793,7 @@ async function download(path, filename){
 const LOADERS = {dash:loadDash, logs:()=>loadLogs(0), prompts:loadPrompts, models:loadModels,
                  rules:loadRules, ml:loadMl, sec:loadSec,
                  eval:loadEval, ft:loadFt, train:loadPairs, flows:loadFlows, kb:loadKb, changes:loadChanges,
-                 write:()=>{ loadDocTypes(); loadWrRfps(); }, tpl:loadDocTypes, rfp:loadRfps};
+                 write:()=>{ loadDocTypes(); loadWrRfps(); }, tpl:loadDocTypes, rfp:loadRfps, rag:loadRag};
 function showTab(name){
   if(!document.getElementById('tab-'+name)) name = 'chat';
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x.dataset.tab===name));
@@ -756,6 +823,7 @@ const ICO = {
   lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   pen:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  radar:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1"/>',
 };
 document.querySelectorAll('[data-ico]').forEach(el=>el.insertAdjacentHTML('afterbegin',
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[el.dataset.ico]||''}</svg>`));
@@ -1769,6 +1837,66 @@ async function loadChanges(){
   }catch(e){ fail($('#ch-table'), e); }
 }
 $('#ch-go').onclick = loadChanges;
+
+/* ───────── 검색 점검 ───────── */
+var ragPick = null;  // 고른 지식베이스 (null = 전체)
+function ragCard(k, v, cls, hint){ return `<div class="card ${cls||''}"><div class="k">${esc(k)}</div><div class="v">${v}</div>${hint?`<div class="sub">${hint}</div>`:''}</div>`; }
+async function loadRag(){
+  try{
+    const s = await api('/admin/api/rag/status');
+    const vec = s.vector === null ? '<span class="muted">-</span>' : s.vector ? '<span class="ok">준비됨</span>' : '<span class="warn">준비 중</span>';
+    const rr = s.rerank === null ? '<span class="muted">없음</span>' : s.rerank ? '<span class="ok">켜짐</span>' : (s.rerank_enabled ? '<span class="warn">준비 중</span>' : '<span class="muted">꺼짐</span>');
+    $('#rag-cards').innerHTML =
+      ragCard('검색 방식', esc({mock:'키워드(BM25)', hybrid:'하이브리드', http:'외부 솔루션'}[s.mode] || s.mode), 'accent', esc(s.mode)) +
+      ragCard('검색 조각', (s.chunks||0).toLocaleString(), '', `${Object.keys(s.knowledge_bases||{}).length}개 지식베이스`) +
+      ragCard('벡터 색인', vec, '', s.vector_chunks != null ? `${s.vector_chunks.toLocaleString()}조각 · ${esc(s.embed_model||'')}` : '하이브리드 모드에서만') +
+      ragCard('재정렬 모델', rr, '', s.rerank ? `후보 ${s.rerank_candidates}개를 다시 정렬` : (s.rerank_error ? '아래 안내 참고' : 'bge-reranker-v2-m3'));
+    $('#rag-note').innerHTML = s.rerank_error ? `<div class="callout warn"><b>재정렬 모델을 못 올렸어요</b><span>${esc(s.rerank_error)} — 재정렬 없이 검색합니다. 폐쇄망이면 모델 파일을 /data/hf 에 넣어 주세요.</span></div>`
+      : (s.mode === 'hybrid' && !s.vector ? '<div class="callout info"><b>벡터 색인 중</b><span>끝날 때까지는 키워드 검색으로만 찾습니다. 잠시 뒤 새로 고침하세요.</span></div>' : '');
+    const kbs = Object.entries(s.knowledge_bases || {});
+    $('#rag-kbs').innerHTML = `<button data-kb="" class="${ragPick===null?'on':''}">전체</button>` + kbs.map(([k,n]) => `<button data-kb="${esc(k)}" class="${ragPick===k?'on':''}">${esc(k)} <span class="muted">${n}</span></button>`).join('');
+    const d = await api('/admin/api/kb/docs');
+    const ids = [...new Set([...(d.file_docs||[]), ...(d.docs||[]).map(x=>x.doc_id)])].sort();
+    const titles = Object.fromEntries((d.docs||[]).map(x=>[x.doc_id, x.title]));
+    const cur = $('#rag-doc').value;
+    $('#rag-doc').innerHTML = '<option value="">문서를 고르세요</option>' + ids.map(i=>`<option value="${esc(i)}">${esc(i)}${titles[i]?' — '+esc(titles[i]):''}</option>`).join('');
+    if(ids.includes(cur)) $('#rag-doc').value = cur;
+  }catch(e){ fail($('#rag-cards'), e); }
+}
+$('#rag-kbs').onclick = e => { const b = e.target.closest('button'); if(!b) return; ragPick = b.dataset.kb || null;
+  $('#rag-kbs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+function ragList(res, other){
+  if(!res.hits.length) return '<div class="empty-box">찾은 조각이 없습니다</div>';
+  const pos = Object.fromEntries((other||[]).map((h,i)=>[h.doc_id+'|'+h.section, i]));
+  return res.hits.map((h,i) => { const j = pos[h.doc_id+'|'+h.section];
+    const mv = other ? (j === undefined ? '<span class="mv new">새로</span>' : j > i ? `<span class="mv up">▲${j-i}</span>` : j < i ? `<span class="mv down">▼${i-j}</span>` : '') : '';
+    return `<div class="hit"><div class="rk">${i+1}</div><div class="bd"><div class="hd"><b>${esc(h.title)}</b> › ${esc(h.section)} ${mv}</div>
+      <div class="sn">${esc(h.snippet)}</div><div class="mt">${esc(h.doc_id)} · ${esc(h.kb)} · 점수 ${Number(h.score).toFixed(3)}</div></div></div>`; }).join('');
+}
+async function ragSearch(){
+  const q = $('#rag-q').value.trim(); if(!q) return $('#rag-q').focus();
+  $('#rag-go').disabled = true; $('#rag-out').innerHTML = '<div class="empty-box">검색 중…</div>';
+  try{
+    const r = await api('/admin/api/rag/search', {method:'POST', body:JSON.stringify({query:q, kbs:ragPick?[ragPick]:[], top_k:+$('#rag-k').value})});
+    const col = (t, sub, body) => `<div class="cmp-col"><div class="cmp-h"><b>${t}</b><span class="sub">${sub}</span></div>${body}</div>`;
+    $('#rag-out').innerHTML = col('하이브리드', `키워드 + 의미 · ${r.hybrid.ms}ms`, ragList(r.hybrid))
+      + (r.reranked ? col('+ 재정렬', `재정렬 모델 · ${r.reranked.ms}ms · ▲▼ = 하이브리드 대비 순위 변화`, ragList(r.reranked, r.hybrid.hits))
+                    : col('+ 재정렬', '꺼져 있거나 준비 중', '<div class="empty-box">재정렬 모델이 준비되면 여기에 비교 결과가 나옵니다</div>'));
+  }catch(e){ fail($('#rag-out'), e); }
+  finally{ $('#rag-go').disabled = false; }
+}
+$('#rag-go').onclick = ragSearch;
+$('#rag-q').onkeydown = e => { if(e.key === 'Enter' && !e.isComposing) ragSearch(); };
+$('#rag-doc').onchange = async () => {
+  const id = $('#rag-doc').value; $('#rag-chunks').innerHTML = ''; $('#rag-doc-msg').textContent = ''; if(!id) return;
+  try{
+    const cs = await api('/admin/api/rag/chunks?doc_id='+encodeURIComponent(id));
+    $('#rag-doc-msg').innerHTML = `<span class="muted">${cs.length}조각 · 평균 ${cs.length?Math.round(cs.reduce((a,c)=>a+c.chars,0)/cs.length).toLocaleString():0}자</span>`;
+    $('#rag-chunks').innerHTML = cs.length ? cs.map((c,i) => `<details class="chunk"><summary><span class="rk">${i+1}</span><b>${esc(c.section)}</b>
+        <span class="spacer"></span><span class="tag">${esc(c.kb)}</span><span class="tag">${c.chars.toLocaleString()}자</span>${c.vector===null?'':c.vector?'<span class="tag ok">벡터 ✓</span>':'<span class="tag warn">벡터 대기</span>'}</summary>
+        <pre>${esc(c.text)}${c.chars>1500?'\n…':''}</pre></details>`).join('') : '<div class="empty-box">이 문서의 조각이 없습니다 (재색인 전이거나 본문이 비었음)</div>';
+  }catch(e){ fail($('#rag-chunks'), e); }
+};
 
 (async()=>{
   showTab(location.hash.slice(1) || 'chat');

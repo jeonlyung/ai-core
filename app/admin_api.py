@@ -393,6 +393,62 @@ def kb(user: Admin) -> dict:
     return get_rag().knowledge_bases()
 
 
+# ---- 검색(RAG) 점검: 준비 상태 · 검색 비교 · 문서 조각 ----
+
+@router.get("/rag/status")
+def rag_status(user: Admin) -> dict:
+    r = get_rag()
+    rr = getattr(r, "reranker", None)
+    return {"mode": settings.rag_mode, "chunks": len(getattr(r, "chunks", []) or []),
+            "knowledge_bases": r.knowledge_bases(),
+            "vector": getattr(r, "vector_ready", None), "vector_chunks": getattr(r, "vector_count", None),
+            "embed_model": settings.embed_model if settings.rag_mode == "hybrid" else None,
+            "vector_min_score": settings.vector_min_score,
+            "rerank": None if rr is None else bool(rr.ready), "rerank_enabled": settings.rerank_enabled,
+            "rerank_error": (getattr(rr, "error", "") or None) if rr is not None else None,
+            "rerank_candidates": settings.rerank_candidates}
+
+
+class RagSearchIn(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    kbs: list[Annotated[str, Field(pattern=r"^kb_[a-z0-9_]{1,40}$")]] = Field(default_factory=list, max_length=100)  # 비우면 전체
+    top_k: int = Field(5, ge=1, le=20)
+
+
+def _hit(c) -> dict:
+    return {"doc_id": c.doc_id, "title": c.title, "section": c.section, "kb": c.kb,
+            "score": c.score, "snippet": c.snippet(220)}
+
+
+@router.post("/rag/search")
+async def rag_search(body: RagSearchIn, user: Admin) -> dict:
+    """같은 질문을 '하이브리드만' 과 '재정렬까지' 로 나란히 검색해 본다 (권한 무시: 관리자 점검용)"""
+    r = get_rag()
+    kbs = body.kbs or list(r.knowledge_bases()) or [c["kb"] for c in kb_catalog()]
+    out: dict[str, Any] = {"kbs": kbs}
+    t = time.perf_counter()
+    base = await (r._hybrid(body.query, kbs, body.top_k) if hasattr(r, "_hybrid") else r.search(body.query, kbs, body.top_k))
+    out["hybrid"] = {"ms": round((time.perf_counter() - t) * 1000), "hits": [_hit(c) for c in base]}
+    rr = getattr(r, "reranker", None)
+    if rr is not None and rr.ready:
+        t = time.perf_counter()
+        hits = await r.search(body.query, kbs, body.top_k)
+        out["reranked"] = {"ms": round((time.perf_counter() - t) * 1000), "hits": [_hit(c) for c in hits]}
+    return out
+
+
+@router.get("/rag/chunks")
+def rag_chunks(user: Admin, doc_id: str = Query(min_length=1, max_length=64)) -> list[dict]:
+    """문서 한 편이 어떻게 조각났는지 (검색 결과가 이상할 때 먼저 볼 곳)"""
+    r = get_rag()
+    by_id = getattr(r, "_by_id", {})
+    from .rag import _chunk_id
+
+    return [{"section": c.section, "kb": c.kb, "chars": len(c.text), "text": c.text[:1500],
+             "vector": (_chunk_id(c) in by_id) if by_id else None}
+            for c in getattr(r, "chunks", []) if c.doc_id == doc_id]
+
+
 @router.get("/kb/catalog")
 def kb_catalog_view(user: Admin) -> list[dict]:
     """등록된 지식베이스 + 색인 조각 수 + 콘솔에서 올린 문서 수. users.yaml 에 없는데 색인에만 있는 것도 표시"""
