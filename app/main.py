@@ -21,13 +21,14 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
-from . import alerts, drafts, limits, market, store
+from . import admin_api, alerts, drafts, limits, market, store
 from . import tools as tools_mod
 from .admin_api import router as admin_router
 from .config import settings
 from .deps import current_user, limited_user
 from .llm import get_llm
 from .ml import MLError, get_ml
+from .prompts import get_prompts
 from .rag import get_rag
 from .rules import GuardResult, get_rules
 from .schemas import (ActualRequest, ChatRequest, ChatResponse, FeedbackRequest, ListingDraftRequest,
@@ -82,7 +83,7 @@ async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     for k, v in _SECURITY_HEADERS.items():
         resp.headers.setdefault(k, v)
-    if request.url.path == "/admin":
+    if request.url.path in ("/admin", "/app"):
         resp.headers["Content-Security-Policy"] = _ADMIN_CSP
         resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -423,6 +424,28 @@ def me(user: Annotated[User, Depends(current_user)]) -> dict:
             "kbs": user.kbs, "tools": user.tools, "workflows": user.workflows}
 
 
+# ---- 사용자 화면(/app)용: 관리자 API 와 같은 처리, 권한만 일반 사용자 ----
+
+@app.get("/v1/doc-types")
+def doc_types(user: Annotated[User, Depends(current_user)]) -> list[dict]:
+    """문서 작성(si_doc)에서 고를 수 있는 종류 = doc_* 프롬프트. 실행 권한이 없으면 빈 목록"""
+    if not user.may_run("si_doc"):
+        return []
+    return [{"type": p["name"][4:], "title": p.get("description") or p["name"]}
+            for p in get_prompts().info() if p["name"].startswith("doc_")]
+
+
+@app.post("/v1/convert")
+def convert_file(body: admin_api.ConvertIn, user: Annotated[User, Depends(limited_user)]) -> dict:
+    """입력 자료 파일 → Markdown (저장하지 않음)"""
+    return admin_api.convert(body, user)
+
+
+@app.post("/v1/export/xlsx")
+def export_xlsx(body: admin_api.XlsxIn, user: Annotated[User, Depends(current_user)]):
+    return admin_api.export_xlsx(body, user)
+
+
 # --------------------------------------------------------------------------
 # 운영
 # --------------------------------------------------------------------------
@@ -516,6 +539,12 @@ def admin_page() -> HTMLResponse:
     return HTMLResponse((STATIC / "admin.html").read_text(encoding="utf-8"))
 
 
+@app.get("/app", response_class=HTMLResponse)
+def user_page() -> HTMLResponse:
+    """일반 사용자 화면: 질문하기(근거 표시) · 문서 작성"""
+    return HTMLResponse((STATIC / "app.html").read_text(encoding="utf-8"))
+
+
 @app.get("/")
 def root() -> RedirectResponse:
-    return RedirectResponse("/admin")
+    return RedirectResponse("/app")
